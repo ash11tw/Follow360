@@ -36,6 +36,7 @@ MODULES = (
     "server",
     "source",
     "stabilize",
+    "stitch",
     "subject",
 )
 

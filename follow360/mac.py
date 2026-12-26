@@ -51,7 +51,7 @@ def main():
                 cv2.imwrite(str(path), preview(images, lens))
                 subprocess.run(["open", str(path)], check=True)
                 check = choose(
-                    "Check both halves in Preview. Is the scene upright?",
+                    "Check the stitch and the horizon in Preview. Is the scene upright?",
                     "Continue",
                     "Change lens rotations",
                 )

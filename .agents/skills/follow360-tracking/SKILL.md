@@ -11,6 +11,10 @@ Use the subject and time range specified by the user. Ask for a point, box, shor
 
 Use `list_recordings` for paired X3 recordings sorted by camera timestamp or `list_media` for other sources. Keep 00 and 10 originals together. Never edit the source. Prefer local analysis and a few visual checks at ambiguous moments. Avoid sending an entire recording to an AI service.
 
+## Check the stitch first
+
+Use the original paired lenses. Follow360 aligns their overlap and balances color before the tracker sees the frame. Check a lens crossing in a preview before correcting a track. A double outline with the subject still centered can indicate a stitch problem. Already-stitched panoramas skip lens alignment. The automatic X3 geometry uses 191°. Keep lens options consistent between camera preview and face export. Manual rotations, radius or field of view bypass automatic correction.
+
 ## Choose the workflow
 
 - **Any visible subject.** Start where the target is distinct. Use `subject_preview(video,start,stabilize)` and select a textured, stable area within one subject. Avoid surrounding objects and background. Divide left and width by preview width, top and height by preview height. Pass those four fractions as `box=[left,top,width,height]` to `start_subject_export`. Keep the same start and stabilization settings. Set an exclusive end time if needed. The tracker searches forward, including across the 360° seam. A weak match can cause drift or an early stop. Check `stopped_early` and `tracked_until`. For another pass, select a new starting frame.
@@ -19,7 +23,7 @@ Use `list_recordings` for paired X3 recordings sorted by camera timestamp or `li
 
 ## Reviewed camera paths
 
-On a level panorama, yaw = 360 × (x / width − 0.5) and pitch = 180 × (0.5 − y / (height − 1)). For a strip use the coordinates within a single row. The raw stitch preview uses a different coordinate system.
+On a level panorama, yaw = 360 × (x / width − 0.5) and pitch = 180 × (0.5 − y / (height − 1)). For a strip use the coordinates within a single row. The camera-space stitch preview uses a different coordinate system.
 
 Supply `start_reviewed_export` with one list per shot. Each row is [source seconds, yaw degrees, pitch degrees, horizontal field of view degrees]. Use two or more distinct frames per shot in increasing time order. Endpoints are inclusive. Add keyframes near turns, scale changes or seam crossings. Use the requested field of view when writing keyframes, since Balanced adjusts it once during rendering.
 

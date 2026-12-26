@@ -179,6 +179,103 @@ class Tests(unittest.TestCase):
             world, np.broadcast_to(world[0], world.shape), atol=1e-5
         )
 
+    @staticmethod
+    def shifted_pair(dx=-10, dy=5):
+        """Two mirrored fisheyes with known displacement and opposite tints."""
+        from follow360.stitch import R, ROWS, X3_FOV, StitchedPair
+
+        size = 768
+        center = (size - 1) / 2
+        edge = (size - 1) * 90 / X3_FOV
+        y, x = np.indices((size, size), dtype="f") - center
+        radius = np.hypot(x, y)
+        rng = np.random.default_rng(21)
+        dots = rng.integers(50, 195, (ROWS // 4, 32), dtype=np.uint8)
+        texture = cv2.resize(dots, (128, ROWS), interpolation=cv2.INTER_LINEAR)
+        pair = []
+        for side, sign in enumerate((1, -1)):
+            u = 64 + sign * (radius / edge - 1) * R - side * dx
+            v = np.arctan2(y, sign * x) * R - side * dy
+            gray = cv2.remap(
+                texture, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP
+            )
+            tint = np.array([1 - 0.05 * sign, 1, 1 + 0.04 * sign])
+            pair.append(np.rint(gray[..., None] * tint).astype(np.uint8))
+        return StitchedPair(pair)
+
+    def test_alignment_and_color_before_tracking(self):
+        from follow360.subject import patch
+        from follow360.projection import preview
+
+        images = self.shifted_pair()
+        np.testing.assert_allclose(
+            np.median(images.seam[:, :2], axis=0), [-10, 5], atol=0.3
+        )
+        self.assertIsNotNone(images.gains)
+        np.testing.assert_allclose(images.gains[0], [1.05, 1, 0.96], atol=0.02)
+        # The tracker's window must agree with the stitched selection panorama.
+        rotation = np.eye(3, dtype="f")
+        area = patch(images, rotation, 1170, 350, 60, 100)
+        pano = preview(images, Lens(), 1600, rotation)
+        np.testing.assert_allclose(
+            area.astype(float), pano[350:450, 1170:1230], atol=4
+        )
+        self.assertLess(np.mean(np.ptp(area, axis=2)), 3)
+        # Both lenses should resolve the same features at the join.
+        def disagreement(frames):
+            view = View(frames, Lens(), np.pi / 2, 0, 161, 161, 12)
+            maps, _ = view.maps
+            a, b = [
+                cv2.remap(im, *m, cv2.INTER_LINEAR)[35:125, 75:86, 1]
+                for im, m in zip(frames, maps)
+            ]
+            return np.mean(cv2.absdiff(a, b))
+
+        self.assertLess(disagreement(images), disagreement(list(images)) * 0.35)
+
+    def test_reused_view_updates_stitch_and_respects_manual_lens(self):
+        first, second = self.shifted_pair(), self.shifted_pair(8, -3)
+        view = View(first, Lens(), np.pi / 2, 0, 97, 97, 24)
+        fresh = View(second, Lens(), np.pi / 2, 0, 97, 97, 24)
+        np.testing.assert_array_equal(view.draw(second).image, fresh.draw(second).image)
+        manual = Lens(lens_fov=200)
+        raw = View(list(first), manual, np.pi / 2, 0, 97, 97, 24)
+        custom = View(first, manual, np.pi / 2, 0, 97, 97, 24)
+        np.testing.assert_array_equal(
+            raw.draw(list(first)).image, custom.draw(first).image
+        )
+
+    def test_textureless_pair_falls_back(self):
+        from follow360.stitch import StitchedPair
+
+        frames = StitchedPair([np.full((512, 512, 3), n, np.uint8) for n in (85, 95)])
+        self.assertIsNone(frames.seam)
+        self.assertIsNone(frames.gains)
+        view = View(frames, Lens(), np.pi / 2, 0, 51, 51, 20)
+        self.assertEqual(view.draw(frames).image[25, 25, 0], 90)
+
+    def test_packed_source_stitches_before_selection(self):
+        from follow360.stitch import StitchedPair
+        from follow360.subject import attitudes, selection_frame
+
+        lenses = self.shifted_pair()
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "packed.insv"
+            with av.open(str(video), "w", format="mp4") as out:
+                stream = out.add_stream("libx264", rate=30)
+                stream.width, stream.height = 1536, 768
+                raw = av.VideoFrame.from_ndarray(np.hstack(lenses), format="bgr24")
+                out.mux(stream.encode(raw))
+                out.mux(stream.encode())
+            source = Source(video)
+            _, frame = next(source.images())
+            self.assertIsInstance(frame, StitchedPair)
+            np.testing.assert_allclose(
+                np.median(frame.seam[:, :2], axis=0), [-10, 5], atol=0.4
+            )
+            selected = selection_frame(source, 0, attitudes(source, False))
+            self.assertEqual(selected.shape, (800, 1600, 3))
+
     def test_seam(self):
         images = [np.full((200, 200, 3), value, np.uint8) for value in (20, 220)]
         v = View(images, Lens(), np.pi / 2, 0, 101, 101, 90)

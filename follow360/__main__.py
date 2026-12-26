@@ -8,6 +8,7 @@ import cv2
 from .export import export
 from .projection import Lens, preview
 from .source import Source
+from .stitch import X3_FOV
 
 
 def main():
@@ -44,7 +45,7 @@ def main():
         command.add_argument("--second")
         command.add_argument("--front-roll", type=float, default=0)
         command.add_argument("--back-roll", type=float, default=0)
-        command.add_argument("--lens-fov", type=float, default=200)
+        command.add_argument("--lens-fov", type=float, default=X3_FOV)
         command.add_argument("--radius", type=float, default=1)
     look.add_argument("output")
     look.add_argument("--seconds", type=float, default=0)

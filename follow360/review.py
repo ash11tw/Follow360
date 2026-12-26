@@ -13,7 +13,7 @@ from .projection import Lens, View, basis, preview
 from .source import camera_proxy, pair
 from .stabilize import orientation
 
-LENS = Lens(lens_fov=191)
+LENS = Lens()
 
 
 def recordings(root):

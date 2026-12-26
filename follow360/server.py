@@ -12,6 +12,7 @@ from . import review, subject
 from .export import export
 from .projection import Lens, preview
 from .source import Source, pair
+from .stitch import X3_FOV
 
 Framing = Literal["balanced", "original"]
 
@@ -110,10 +111,10 @@ def serve(folder, output_folder=None):
         second: str | None = None,
         front_roll: float = 0,
         back_roll: float = 0,
-        lens_fov: float = 200,
+        lens_fov: float = X3_FOV,
         radius: float = 1,
     ) -> str:
-        """Save a local panorama JPEG for the user to check. Only returns its path."""
+        """Preview the X3 join before tracking. Custom lens geometry uses manual projection."""
         src = Source(*inputs(video, second))
         lens = Lens(front_roll, back_roll, lens_fov, radius)
         start = max(0, round(seconds * src.fps))
@@ -188,7 +189,7 @@ def serve(folder, output_folder=None):
         gap: float = 0.4,
         front_roll: float = 0,
         back_roll: float = 0,
-        lens_fov: float = 200,
+        lens_fov: float = X3_FOV,
         radius: float = 1,
         framing: Framing = "balanced",
     ) -> dict:

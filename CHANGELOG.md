@@ -1,5 +1,11 @@
 # Follow360 release notes
 
+## Unreleased
+
+- Align overlapping fisheye images and match their colors before tracking or framing. The preview, selection tracker, reference-face search and export use the same stitching method. Already-stitched panoramas pass through unchanged.
+- Use 191° for the default X3 lens angle across all tools. Explicit custom geometry keeps manual projection. For previous face previews and exports, select 200°.
+- Fall back to nominal geometry on textureless frames. Occlusion and large differences in viewpoint can still affect the join.
+
 ## v0.2.0 — Select a person or object
 
 - Drag a box on a local 360° preview. Follow a subject from any clear start frame without a face photo or a specific outfit.

@@ -27,6 +27,12 @@ Setup creates a virtual environment, installs the requirements, checks the H.264
 
 Open a stitched 2:1 panorama or choose either file of a matching X3 pair. Keep both original lenses together, for example `VID_20250101_123456_00_001.insv` and `VID_20250101_123456_10_001.insv`. An optional matching LRV file speeds up some previews and face searches.
 
+## Stitching comes first
+
+The Mac app, CLI and MCP tools automatically align paired X3 lenses before selection, tracking and export. Follow360 measures corresponding features around the lens overlap, adjusts the join for nearby objects and balances the two views using matching colors. It computes the stitch in camera coordinates. Stabilization and framing then sample those coordinates directly from the source pixels, so there is no intermediate panorama encode. A 2:1 video that is already stitched skips this step.
+
+The default field of view for each lens is 191°. To reproduce the previous face-search geometry, set `--lens-fov 200` for both CLI preview and export or `lens_fov=200` in both MCP calls. A custom lens angle, radius or rotation uses manual projection and bypasses automatic alignment and color matching. When a frame lacks reliable matches, the program falls back to the nominal lens projection. Inspect a crossing in the preview. Snow on a lens, rapid movement or a subject extremely close to the camera can still leave a visible seam.
+
 ## Select a subject
 
 1. Open **Follow360.command** and choose **Select a person or object**. Choose stabilization when available, the output shape and framing.
@@ -42,7 +48,7 @@ Output is H.264 at the source frame rate, either **1080 × 1920** or **1920 × 1
 
 **Balanced** is the default for exports and portrait review crops. It eases back on the tightest zooms so the subject stays in context and the image needs less enlargement. The camera still follows the same direction. In portrait, a requested 16° view becomes about 25°, a 30° view becomes 33.5°, and views of 53° or wider keep their angle. Landscape keeps angles of 88° or wider. Balanced uses cubic interpolation when sampling the original images. It cannot recover detail hidden by snow or blur.
 
-Choose **Original** for the previous tighter crop and interpolation. The Mac workflows offers both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools.
+Choose **Original** for the previous tighter crop and interpolation. The Mac workflows offer both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools.
 
 For manual keyframes, keep the requested angle as your input. The portrait `review_frame` tool returns the displayed angle in `horizontal_fov`. Feeding that adjusted value back into Balanced would widen it again.
 
@@ -84,11 +90,11 @@ For a local stdio MCP client, merge the `follow360` entry from the generated `mc
 | `tracking_guide`, `track_subject` prompt, `follow360://tracking/guide` resource | Read the saved procedure |
 | `list_recordings`, `list_media` | Find complete pairs by camera timestamp or inspect available files |
 | `review_strip`, `review_frame`, `start_reviewed_export` | Scout, check positions and render a level camera path |
-| `stitch_preview`, `start_export` | Preview the raw stitch and run the reference-face workflow |
+| `stitch_preview`, `start_export` | Preview the camera-space stitch and run the reference-face workflow |
 | `subject_preview`, `start_subject_export` | Choose and follow a person or object from a bounding box |
 | `export_status`, `cancel_export` | Monitor or stop the active job |
 
-Keep the client and server running through export. Only one export runs at a time. Review tools save JPEGs locally and return paths. The assistant needs local file access to inspect them. The raw stitch preview uses different coordinates from the level tracking tools.
+Keep the client and server running through export. Only one export runs at a time. Review tools save JPEGs locally and return paths. The assistant needs local file access to inspect them. The camera-space stitch preview uses different coordinates from the level tracking tools.
 
 ## Command line
 

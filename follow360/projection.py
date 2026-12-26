@@ -5,12 +5,14 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .stitch import EDGE_Z, X3_FOV, aligned_rays
+
 
 @dataclass
 class Lens:
     front_roll: float = 0
     back_roll: float = 0
-    lens_fov: float = 200
+    lens_fov: float = X3_FOV
     radius: float = 1.0
 
     def __post_init__(self):
@@ -57,6 +59,11 @@ class View:
         )
         rays = self.direction((x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5)
         self.maps = projection(images, lens, rays, width, height)
+        self.lens = lens
+        self.seam = getattr(images, "seam", None)
+        # A search view may be reused with a different frame's stitch.
+        near_join = len(images) == 2 and np.min(np.abs(rays[..., 2])) < EDGE_Z
+        self.rays = rays if near_join and lens == Lens() else None
 
     def direction(self, x, y):
         a = (x + 0.5 - self.w / 2) / self.f
@@ -70,8 +77,13 @@ class View:
         # Do not retain every search image for the full scan.
         from types import SimpleNamespace
 
+        seam = getattr(images, "seam", None)
+        if self.rays is not None and self.seam is not seam:
+            self.maps = projection(images, self.lens, self.rays, self.w, self.h)
+            self.seam = seam
         return SimpleNamespace(
-            image=draw(images, self.maps, interpolation), direction=self.direction
+            image=draw(images, self.maps, interpolation, self.lens),
+            direction=self.direction,
         )
 
 
@@ -90,20 +102,33 @@ def projection(images, lens, rays, width, height):
 
     # Each lens looks along its own +Z. Blend across a narrow equatorial overlap.
     theta = np.arccos(np.clip(z, -1, 1))
-    band = np.deg2rad(min(4, (lens.lens_fov - 180) / 2))
-    weight = full(np.clip(0.5 + (np.pi / 2 - theta) / max(2 * band, 1e-7), 0, 1))
-    norm = (
-        (min(w, h) - 1)
-        * lens.radius
-        / (np.deg2rad(lens.lens_fov) * np.maximum(np.hypot(x, y), 1e-7))
-    )
+    table = getattr(images, "seam", None)
+    aligned = table is not None and lens == Lens() and np.min(np.abs(z)) < EDGE_Z
+    if aligned:
+        phi, radial, angular, weight = aligned_rays(x, y, theta, table)
+        weight = full(weight)
+    else:
+        band = np.deg2rad(min(4, (lens.lens_fov - 180) / 2))
+        weight = full(np.clip(0.5 + (np.pi / 2 - theta) / max(2 * band, 1e-7), 0, 1))
+        norm = (
+            (min(w, h) - 1)
+            * lens.radius
+            / (np.deg2rad(lens.lens_fov) * np.maximum(np.hypot(x, y), 1e-7))
+        )
     maps = []
     for side, roll in enumerate((lens.front_roll, lens.back_roll)):
         if (side == 0 and weight.max() == 0) or (side == 1 and weight.min() == 1):
             maps.append(None)
             continue
-        r = (np.pi - theta if side else theta) * norm
-        dx, dy = (-x if side else x) * r, -y * r
+        angle = np.pi - theta if side else theta
+        if aligned:
+            sign = -1 if side else 1
+            radius = (angle - radial) * ((w - 1) / np.deg2rad(X3_FOV))
+            t = phi - sign * angular
+            dx, dy = sign * radius * np.cos(t), radius * np.sin(t)
+        else:
+            r = angle * norm
+            dx, dy = (-x if side else x) * r, -y * r
         c, s = np.cos(np.deg2rad(roll)), np.sin(np.deg2rad(roll))
         maps.append(
             (full((w - 1) / 2 + c * dx - s * dy), full((h - 1) / 2 + s * dx + c * dy))
@@ -111,18 +136,22 @@ def projection(images, lens, rays, width, height):
     return maps, weight
 
 
-def draw(images, mapping, interpolation=cv2.INTER_LINEAR):
+def draw(images, mapping, interpolation=cv2.INTER_LINEAR, lens=None):
     maps, weight = mapping
-    layers = [
-        cv2.remap(
-            img,
-            *m,
+    gains = getattr(images, "gains", None) if lens is None or lens == Lens() else None
+    layers = []
+    for side, (image, coords) in enumerate(zip(images, maps)):
+        if coords is None:
+            continue
+        layer = cv2.remap(
+            image,
+            *coords,
             interpolation,
             borderMode=cv2.BORDER_WRAP if weight is None else cv2.BORDER_CONSTANT,
         )
-        for img, m in zip(images, maps)
-        if m is not None
-    ]
+        if gains is not None:
+            layer = cv2.transform(layer, np.diag(gains[side]))
+        layers.append(layer)
     if len(layers) == 1:
         return layers[0]
     return cv2.blendLinear(*layers, weight, 1 - weight)
@@ -138,7 +167,7 @@ def preview(images, lens, width=1600, rotation=None):
     )
     if rotation is not None:
         rays = rays @ np.asarray(rotation, dtype=np.float32)
-    return draw(images, projection(images, lens, rays, width, width // 2))
+    return draw(images, projection(images, lens, rays, width, width // 2), lens=lens)
 
 
 def search_views(images, lens, distant=False):

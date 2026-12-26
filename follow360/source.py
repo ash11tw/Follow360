@@ -7,6 +7,8 @@ from pathlib import Path
 
 import av
 
+from .stitch import StitchedPair
+
 
 @dataclass(frozen=True)
 class Track:
@@ -113,6 +115,8 @@ class Source:
                     im = images[0]
                     mid = im.shape[1] // 2
                     images = [im[:, :mid], im[:, mid:]]
+                if len(images) == 2:
+                    images = StitchedPair(images)
                 yield n, images
         finally:
             for reader in readers:
