@@ -66,11 +66,13 @@ class View:
             @ self.rotation
         )
 
-    def draw(self, images):
+    def draw(self, images, interpolation=cv2.INTER_LINEAR):
         # Do not retain every search image for the full scan.
         from types import SimpleNamespace
 
-        return SimpleNamespace(image=draw(images, self.maps), direction=self.direction)
+        return SimpleNamespace(
+            image=draw(images, self.maps, interpolation), direction=self.direction
+        )
 
 
 def projection(images, lens, rays, width, height):
@@ -109,13 +111,13 @@ def projection(images, lens, rays, width, height):
     return maps, weight
 
 
-def draw(images, mapping):
+def draw(images, mapping, interpolation=cv2.INTER_LINEAR):
     maps, weight = mapping
     layers = [
         cv2.remap(
             img,
             *m,
-            cv2.INTER_LINEAR,
+            interpolation,
             borderMode=cv2.BORDER_WRAP if weight is None else cv2.BORDER_CONSTANT,
         )
         for img, m in zip(images, maps)

@@ -92,7 +92,7 @@ def prepare(folder, progress):
     return sources, ranges
 
 
-def reel(folder, output, progress, stabilize=False):
+def reel(folder, output, progress, stabilize=False, framing="balanced"):
     dest = Path(output)
     if dest.exists() or dest.suffix.lower() != ".mp4":
         raise ValueError("Choose a new MP4 name")
@@ -109,7 +109,16 @@ def reel(folder, output, progress, stabilize=False):
             )
     with TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / "reel.mp4"
-        render(sources[0], Lens(), ranges, path, "portrait", progress, sources=sources)
+        render(
+            sources[0],
+            Lens(),
+            ranges,
+            path,
+            "portrait",
+            progress,
+            sources=sources,
+            framing=framing,
+        )
         if dest.exists():
             raise FileExistsError(str(dest))
         path.rename(dest)
@@ -117,6 +126,7 @@ def reel(folder, output, progress, stabilize=False):
         "output": str(dest),
         "audio": bool(sources[0].audio),
         "size": (1080, 1920),
+        "framing": framing,
         "cuts_seconds": [
             [float(a / s.fps), float(b / s.fps)]
             for s, (a, b, _) in zip(sources, ranges, strict=True)

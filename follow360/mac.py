@@ -76,6 +76,15 @@ def main():
         'POSIX path of (choose file with prompt "Choose a JPG or PNG with one clear face")'
     )
     mode = choose("Output shape", "Portrait 9:16", "Landscape 16:9").split()[0].lower()
+    framing = (
+        choose(
+            "Framing",
+            "Balanced (less zoom on distant subjects)",
+            "Original (closer crop)",
+        )
+        .split()[0]
+        .lower()
+    )
     search = choose(
         "Search mode",
         "Standard",
@@ -106,6 +115,7 @@ def main():
         lens,
         mode=mode,
         stabilize=stabilize,
+        framing=framing,
         gap=gap,
         distant=search.startswith("Small"),
         fast=search.startswith("Fast"),

@@ -36,6 +36,12 @@ def main():
         action="store_true",
         help="Level horizon and damp shake using X3 motion data",
     )
+    run.add_argument(
+        "--framing",
+        choices=("balanced", "original"),
+        default="balanced",
+        help="Ease tight crops to preserve context or use the original zoom",
+    )
     run.add_argument("--fast", action="store_true")
     run.add_argument("--distant", action="store_true")
     run.add_argument("--scans", type=int, default=5)

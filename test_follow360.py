@@ -16,6 +16,44 @@ from follow360.source import Source
 
 
 class Tests(unittest.TestCase):
+    def test_balanced_framing(self):
+        from follow360.export import framed_fov
+
+        for mode, wide in [("portrait", 53), ("landscape", 88)]:
+            values = np.arange(5, 131)
+            adjusted = np.array([framed_fov(v, mode, "balanced") for v in values])
+            self.assertTrue(np.all(adjusted >= values))
+            self.assertTrue(np.all(np.diff(adjusted) > 0))
+            self.assertTrue(np.all(np.diff(adjusted) <= 1.00001))
+            self.assertTrue(
+                np.array_equal(adjusted[values >= wide], values[values >= wide])
+            )
+            for v in values:
+                self.assertEqual(framed_fov(v, mode, "original"), v)
+        self.assertAlmostEqual(framed_fov(16, "portrait", "balanced"), 25.04, places=2)
+        with self.assertRaises(ValueError):
+            framed_fov(16, "portrait", "other")
+
+    def test_review_framing_matches_export(self):
+        from follow360.export import framed_fov
+        from follow360.review import review_frame
+
+        frame = np.full((64, 64, 3), 120, np.uint8)
+        source = SimpleNamespace(
+            frames=5, fps=30, images=lambda start: iter([(start, [frame, frame])])
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("follow360.review.orientation", return_value=[np.eye(3)]),
+        ):
+            for framing in ("balanced", "original"):
+                result = review_frame(
+                    source, Path(tmp) / (framing + ".jpg"), 0, 0, 0, 16, framing
+                )
+                self.assertEqual(
+                    result["horizontal_fov"], framed_fov(16, "portrait", framing)
+                )
+
     def test_reviewed_path(self):
         from follow360.review import camera_ranges
 

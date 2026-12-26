@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from threading import Event, Thread
+from typing import Literal
 from uuid import uuid4
 
 import cv2
@@ -11,6 +12,8 @@ from . import review
 from .export import export
 from .projection import Lens, preview
 from .source import Source, pair
+
+Framing = Literal["balanced", "original"]
 
 
 def serve(folder, output_folder=None):
@@ -129,6 +132,7 @@ def serve(folder, output_folder=None):
         yaw: float | None = None,
         pitch: float | None = None,
         fov: float = 45,
+        framing: Framing = "balanced",
     ) -> dict:
         """Save a level X3 panorama or supply yaw and pitch in degrees for a portrait crop."""
         return review.review_frame(
@@ -138,17 +142,24 @@ def serve(folder, output_folder=None):
             yaw,
             pitch,
             fov,
+            framing,
         )
 
     @server.tool()
     def start_reviewed_export(
-        video: str, output: str, shots: list[list[list[float]]], mode: str = "portrait"
+        video: str,
+        output: str,
+        shots: list[list[list[float]]],
+        mode: str = "portrait",
+        framing: Framing = "balanced",
     ) -> dict:
         """Render reviewed X3 shots locally. Each shot has 2+ [seconds,yaw,pitch,horizontal FOV] keys in level degrees. Read tracking_guide first."""
         src = Source(*inputs(video, None))
         target = result_path(output)
         return launch(
-            lambda update: review.export_reviewed(src, target, shots, mode, update)
+            lambda update: review.export_reviewed(
+                src, target, shots, mode, update, framing=framing
+            )
         )
 
     @server.tool()
@@ -168,6 +179,7 @@ def serve(folder, output_folder=None):
         back_roll: float = 0,
         lens_fov: float = 200,
         radius: float = 1,
+        framing: Framing = "balanced",
     ) -> dict:
         """Follow one reference face locally. Set stabilize=true for X3 gyro and horizon leveling. Use a new MP4 name. 9:16 portrait or
         16:9 landscape. Set distant for small faces (much slower). scans per second,
@@ -202,25 +214,32 @@ def serve(folder, output_folder=None):
                 gap=gap,
                 distant=distant,
                 progress=update,
+                framing=framing,
             )
 
         return launch(job)
 
     @server.tool()
-    def yellow_hood_reel(output: str, stabilize: bool = False) -> dict:
+    def yellow_hood_reel(
+        output: str, stabilize: bool = False, framing: Framing = "balanced"
+    ) -> dict:
         """Render the five reviewed yellow-hood snowboard shots from X3 042, 037 and 038 with original sound. Supply a new MP4 filename."""
         from .hood import reel
 
         target = result_path(output)
-        return launch(lambda update: reel(root, target, update, stabilize=stabilize))
+        return launch(
+            lambda update: reel(
+                root, target, update, stabilize=stabilize, framing=framing
+            )
+        )
 
     @server.tool()
-    def extended_049(output: str) -> dict:
-        """Render the reviewed stabilized portrait tracking edit of 049 with camera sound."""
+    def extended_049(output: str, framing: Framing = "balanced") -> dict:
+        """Render the stabilized portrait edit with sound. Balanced reduces tight zoom. Original restores the previous crop."""
         from .recording049 import recreate
 
         target = result_path(output)
-        return launch(lambda update: recreate(root, target, update))
+        return launch(lambda update: recreate(root, target, update, framing=framing))
 
     def launch(job):
         nonlocal state

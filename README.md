@@ -31,6 +31,14 @@ Setup creates a project environment, installs the packages in `requirements.txt`
 
 Output is H.264 at the recording frame rate, either **1080 × 1920** or **1920 × 1080**. Audio follows the selected cuts and is re-encoded as 48 kHz stereo AAC. Multichannel audio is downmixed. A silent source produces a silent video. No music is added.
 
+## Framing
+
+**Balanced** is the default for exports and portrait review crops. It eases back on the tightest zooms so the rider stays in context and the image needs less enlargement. The camera still follows the same direction. In portrait, a requested 16° view becomes about 25°, a 30° view becomes 33.5°, and views of 53° or wider keep their angle. Landscape keeps angles of 88° or wider. Balanced uses cubic interpolation when sampling the original images. It cannot recover detail hidden by snow or blur.
+
+Choose **Original** for the previous tighter crop and interpolation. The Mac face workflow offers both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools. The two preset launchers use Balanced. To repeat the previous 049 edit, call `extended_049` with `framing="original"` and a new output name.
+
+For manual keyframes, keep the requested angle as your input. The portrait `review_frame` tool returns the displayed angle in `horizontal_fov`. Feeding that adjusted value back into Balanced would widen it again.
+
 ## Reviewed tracking
 
 A snowboarder may change jackets, turn away, wear goggles or shrink to a few pixels. Confirm the rider in a clear frame, then follow the motion in both directions. Check crossings and keep distant passes when the trajectory is continuous. Split a shot when identity is uncertain.
@@ -50,13 +58,11 @@ review_strip(source, media / "overview.jpg", start=0, interval=1, count=8)
 review_frame(source, media / "level.jpg", seconds=0.5)
 review_frame(source, media / "crop.jpg", seconds=0.5, yaw=-82.75, pitch=-20.5, fov=36)
 
-shots = [
-    [[0, -76.5, -26.5, 42], [0.5, -82.75, -20.5, 36], [1, -84.5, -16.75, 30]]
-]
+shots = [[[0, -76.5, -26.5, 42], [0.5, -82.75, -20.5, 36], [1, -84.5, -16.75, 30]]]
 export_reviewed(source, media / "reviewed.mp4", shots)
 ```
 
-Supply at least two distinct frames per shot. Keep shots ordered and separate. Endpoints are inclusive. Use narrower angles for distant subjects and widen for close passes. Follow360 interpolates across the 360° seam, smooths framing and zoom inside each shot, compensates for motion and renders from the originals. Selecting the correct person in new footage still requires review.
+Supply at least two distinct frames per shot. Keep shots ordered and separate. Endpoints are inclusive. Let distant subjects occupy less of the frame and leave room for the board on close passes. Follow360 interpolates across the 360° seam, smooths framing and zoom inside each shot, compensates for motion and renders from the originals. Selecting the correct person in new footage still requires review.
 
 ## AI and MCP
 

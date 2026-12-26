@@ -1,5 +1,11 @@
 # Follow360 release notes
 
+## v0.1.2 — Balanced framing
+
+- Reduce digital zoom on distant subjects. Wider views keep their angle. The framing change leaves tracking direction, stabilization, shot timing and audio intact.
+- Use cubic interpolation when rendering Balanced views from the original footage. Choose Original to restore the previous crop and sampling.
+- Select framing in the Mac face workflow, CLI, Python or MCP. The 049 and yellow-hood launchers default to Balanced.
+
 ## v0.1.1 — MIT license
 
 Follow360 is now available under the MIT License. The Mac download and ZIPs created by Share.command include the license. Third-party dependencies and downloaded models retain their own licenses. Tracking and rendering are unchanged.

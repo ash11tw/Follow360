@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
-from .export import SIZES, render
+from .export import SIZES, framed_fov, render
 from .projection import Lens, View, basis, preview
 from .source import camera_proxy, pair
 from .stabilize import orientation
@@ -59,7 +59,9 @@ def save(image, output):
     return {"path": str(path), "width": image.shape[1], "height": image.shape[0]}
 
 
-def review_frame(source, output, seconds, yaw=None, pitch=None, fov=45):
+def review_frame(
+    source, output, seconds, yaw=None, pitch=None, fov=45, framing="balanced"
+):
     """Export a level panorama or a targeted portrait crop from the originals."""
     n = frame_number(source, seconds)
     if (yaw is None) != (pitch is None):
@@ -75,13 +77,20 @@ def review_frame(source, output, seconds, yaw=None, pitch=None, fov=45):
     if yaw is None:
         image = preview(images, LENS, 3200, rotation)
     else:
+        fov = framed_fov(fov, "portrait", framing)
         matrix = basis(*np.deg2rad([yaw, pitch])) @ rotation
         image = (
             View(images, LENS, 0, 0, 720, 1280, fov, rotation=matrix.astype("f"))
-            .draw(images)
+            .draw(
+                images, cv2.INTER_CUBIC if framing == "balanced" else cv2.INTER_LINEAR
+            )
             .image
         )
-    return dict(**save(image, output), seconds=float(n / source.fps))
+    return dict(
+        **save(image, output),
+        seconds=float(n / source.fps),
+        horizontal_fov=360 if yaw is None else fov,
+    )
 
 
 def review_strip(source, output, start=0, interval=3, count=8):
@@ -152,7 +161,9 @@ def camera_ranges(source, shots, rotations):
     return ranges
 
 
-def export_reviewed(source, output, shots, mode="portrait", progress=print):
+def export_reviewed(
+    source, output, shots, mode="portrait", progress=print, framing="balanced"
+):
     dest = Path(output)
     if mode not in SIZES or dest.suffix.lower() != ".mp4" or dest.exists():
         raise ValueError("Choose portrait or landscape and a new MP4 filename")
@@ -161,7 +172,14 @@ def export_reviewed(source, output, shots, mode="portrait", progress=print):
     with TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / "render.mp4"
         render(
-            source, LENS, ranges, path, mode, progress, sources=[source] * len(ranges)
+            source,
+            LENS,
+            ranges,
+            path,
+            mode,
+            progress,
+            sources=[source] * len(ranges),
+            framing=framing,
         )
         progress("finishing", 1, 1)
         try:
@@ -182,6 +200,7 @@ def export_reviewed(source, output, shots, mode="portrait", progress=print):
         "audio": bool(source.audio),
         "size": SIZES[mode],
         "stabilized": True,
+        "framing": framing,
         "cuts_seconds": [
             [float(a / source.fps), float(b / source.fps)] for a, b, _ in ranges
         ],

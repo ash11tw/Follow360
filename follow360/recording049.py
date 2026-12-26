@@ -24,7 +24,7 @@ def load_edit(folder):
     return source, ranges
 
 
-def recreate(folder, output, progress):
+def recreate(folder, output, progress, framing="balanced"):
     dest = Path(output)
     if dest.exists() or dest.suffix.lower() != ".mp4":
         raise ValueError("Choose a new MP4 filename")
@@ -44,6 +44,7 @@ def recreate(folder, output, progress):
             progress,
             sources=[source] * len(ranges),
             lut=lut,
+            framing=framing,
         )
         if dest.exists():
             raise FileExistsError(str(dest))
@@ -53,6 +54,7 @@ def recreate(folder, output, progress):
         "audio": bool(source.audio),
         "size": (1080, 1920),
         "stabilized": True,
+        "framing": framing,
         "cuts_seconds": [
             [float(a / source.fps), float(b / source.fps)] for a, b, _ in ranges
         ],

@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+import cv2
 import numpy as np
 
 from .faces import Matcher
@@ -138,7 +139,29 @@ def reel_audio(sources, ranges):
         written += segment[1] - segment[0]
 
 
-def render(source, lens, ranges, path, mode, progress, sources=None, lut=None):
+def framed_fov(fov, mode, framing):
+    """Ease out of tight crops without changing the aim or any wide shot."""
+    if framing == "original":
+        return fov
+    if framing != "balanced":
+        raise ValueError("Choose balanced or original framing")
+    # A quadratic taper joins the original angle with a continuous slope.
+    # Keep 30% of the requested zoom response even on the tightest shots.
+    wide = 53.0 if mode == "portrait" else 88.0
+    return fov + 0.70 * max(0.0, wide - fov) ** 2 / (2 * wide)
+
+
+def render(
+    source,
+    lens,
+    ranges,
+    path,
+    mode,
+    progress,
+    sources=None,
+    lut=None,
+    framing="balanced",
+):
     if sources is not None and any(
         src.fps != source.fps or bool(src.audio) != bool(source.audio)
         for src in sources
@@ -175,7 +198,7 @@ def render(source, lens, ranges, path, mode, progress, sources=None, lut=None):
                         0,
                         width,
                         height,
-                        row[9],
+                        framed_fov(row[9], mode, framing),
                         rotation=row[:9].reshape(3, 3).astype(np.float32),
                     )
                 else:
@@ -195,12 +218,17 @@ def render(source, lens, ranges, path, mode, progress, sources=None, lut=None):
                         pitch,
                         width,
                         height,
-                        min((53 if mode == "portrait" else 88) / zoom, 106),
+                        framed_fov(
+                            min((53 if mode == "portrait" else 88) / zoom, 106),
+                            mode,
+                            framing,
+                        ),
                     )
-                image = view.draw(images).image
+                image = view.draw(
+                    images,
+                    cv2.INTER_CUBIC if framing == "balanced" else cv2.INTER_LINEAR,
+                ).image
                 if lut is not None:
-                    import cv2
-
                     image = cv2.LUT(image, lut)
                 frame = av.VideoFrame.from_ndarray(image, format="bgr24")
                 frame.pts, frame.time_base = count, 1 / source.fps
@@ -239,6 +267,7 @@ def export(
     fast=False,
     progress=lambda *args: None,
     stabilize=False,
+    framing="balanced",
 ):
     dest = Path(output).expanduser()
     if dest.suffix.lower() != ".mp4" or dest.exists():
@@ -249,6 +278,8 @@ def export(
         raise ValueError(
             "Use portrait or landscape, threshold 0.2–1, scans 1–30, gap 0–5"
         )
+    if framing not in ("balanced", "original"):
+        raise ValueError("Choose balanced or original framing")
     source = Source(video, second)
     if fast and distant:
         raise ValueError("Select fast or distant, not both")
@@ -307,7 +338,7 @@ def export(
     dest.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / "cut.mp4"
-        render(source, lens, ranges, path, mode, progress)
+        render(source, lens, ranges, path, mode, progress, framing=framing)
         if dest.exists():
             raise FileExistsError(str(dest))
         path.rename(dest)
@@ -317,6 +348,7 @@ def export(
         "size": SIZES[mode],
         "matches": len(hits),
         "stabilized": stabilize,
+        "framing": framing,
         "cuts_seconds": [
             [round(float(n / source.fps), 4) for n in (a, b)] for a, b, _ in ranges
         ],
