@@ -105,4 +105,8 @@ The preset launchers use `FOLLOW360_MEDIA`, then the default Movies folder if th
 
 Run `.venv/bin/python test_follow360.py` for synthetic offline tests. See [release notes](CHANGELOG.md) for what has been tested on real footage. Use `python3 share.py` for an allowlisted source ZIP or `git archive` for the committed tree. Keep local configurations, media and downloaded models out of commits.
 
-Built with Python, PyAV, NumPy, OpenCV and the MCP Python SDK. Setup downloads [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from OpenCV Zoo. Refer to each dependency and model for its own license terms. This preview does not specify a separate license for the project source.
+Built with Python, PyAV, NumPy, OpenCV and the MCP Python SDK. Setup downloads [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from OpenCV Zoo.
+
+## License
+
+Follow360 is released under the [MIT License](LICENSE). Copyright © 2026 ash11tw. Third-party dependencies and downloaded models retain their own licenses.

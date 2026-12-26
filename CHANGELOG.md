@@ -1,5 +1,9 @@
 # Follow360 release notes
 
+## v0.1.1 — MIT license
+
+Follow360 is now available under the MIT License. The Mac download and ZIPs created by Share.command include the license. Third-party dependencies and downloaded models retain their own licenses. Tracking and rendering are unchanged.
+
 ## v0.1.0 — Experimental Mac preview
 
 Follow360 turns a 360° recording into a portrait or landscape video centered on a person. The initial release focuses on Insta360 X3 snowboarding footage.

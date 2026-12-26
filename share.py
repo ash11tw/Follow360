@@ -9,6 +9,7 @@ FILES = (
     ".gitignore",
     ".gitattributes",
     "README.md",
+    "LICENSE",
     "CHANGELOG.md",
     "AGENTS.md",
     "CLAUDE.md",
