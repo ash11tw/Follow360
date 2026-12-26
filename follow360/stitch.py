@@ -20,7 +20,9 @@ MAX_X = 26
 MAX_Y = STEP // 2
 # Correct up to 84 strip pixels into each lens, then use the nominal geometry.
 FADE = 84
-EDGE_Z = np.sin(FADE * np.pi / (2 * R))
+COLOR_HALF = 18  # Stay within the common image area after registration.
+COLOR_FADE = 120
+EDGE_Z = np.sin(COLOR_FADE * np.pi / (2 * R))
 PHI = np.arange(SECTORS) * (2 * np.pi / SECTORS)
 BASIS = np.column_stack((np.ones(SECTORS), np.sin(PHI), np.cos(PHI)))
 
@@ -30,7 +32,7 @@ class StitchedPair(list):
 
     def __init__(self, images):
         super().__init__(images)
-        self.seam, self.gains = alignment(images)
+        self.seam, self.gains, self.balance = alignment(images)
 
 
 @lru_cache(maxsize=3)
@@ -53,7 +55,7 @@ def strip_maps(size):
 def alignment(images):
     size = images[0].shape[0]
     if size < 384 or any(im.shape != (size, size, 3) for im in images):
-        return None, None
+        return None, None, None
     strips = [
         cv2.remap(img, *maps, cv2.INTER_LINEAR)
         for img, maps in zip(images, strip_maps(size))
@@ -82,19 +84,28 @@ def alignment(images):
         shifts[i] = x + dx - MAX_X, v + dy - MAX_Y
         quality[i] = min(1, margin * 8) * min(1, 4 * (peak - 0.67))
     if not quality.any():
-        return None, None
+        return None, None, None
     seam = smooth_matches(shifts, quality)
-    return seam, color_gains(strips, seam)
+    gains, balance = color_gains(strips, seam)
+    return seam, gains, balance
 
 
 def color_gains(strips, seam):
-    """Compare corresponding pixels after alignment, ignoring clipped areas."""
+    """Match overall color, then measure the remaining local exposure and tint."""
+    # Sample in camera space so the correction follows the lens, even in a crop.
     samples = []
-    y = (np.arange(SECTORS)[:, None] + 1) * STEP
-    x = HALF + np.arange(-8, 9, 2, dtype="f")
+    y = np.arange(STEP, ROWS + STEP, 3, dtype="f")[:, None]
+    x = HALF + np.arange(-COLOR_HALF, COLOR_HALF + 1, dtype="f")
+    shifts = cv2.remap(
+        seam[:, None, :2],
+        np.zeros_like(y),
+        (y - STEP) / STEP,
+        cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_WRAP,
+    )[:, 0]
     for sign, strip in zip((-0.5, 0.5), strips):
-        u = x + sign * seam[:, 0:1]
-        v = np.broadcast_to(y + sign * seam[:, 1:2], u.shape).astype("f")
+        u = x + sign * shifts[:, 0:1]
+        v = np.broadcast_to(y + sign * shifts[:, 1:2], u.shape).astype("f")
         samples.append(cv2.remap(strip, u, v, cv2.INTER_LINEAR).astype("f"))
     a, b = samples
     valid = (
@@ -102,12 +113,71 @@ def color_gains(strips, seam):
         & (np.maximum(a, b).max(axis=2) < 242)
         & (np.abs(a - b).max(axis=2) < 42)
     )
-    if valid.any(axis=1).sum() < 16:
-        return None
-    ratio = np.median(np.log(a[valid] / b[valid]), axis=0)
-    # Move both lenses toward a shared midpoint. Cap the effect of bad matches.
-    gain = np.exp(np.clip(0.5 * ratio, -0.08, 0.08))
-    return 1 / gain, gain
+    if valid.reshape(SECTORS, -1).any(axis=1).sum() < 16:
+        return None, None
+    midpoint = np.median(np.log(a[valid] / b[valid]), axis=0)
+    midpoint = np.clip(midpoint, -0.16, 0.16)
+    gain = np.exp(0.5 * midpoint)
+
+    balance = local_balance(a / gain, b * gain, valid)
+    return (1 / gain, gain), balance
+
+
+def _smooth_strip(values, confidence, sigma_x, sigma_y, damping):
+    """Weighted blur around the lens. Only the angular axis wraps."""
+    pad = 4 * sigma_y
+    data = np.dstack((values * confidence[..., None], confidence))
+    field = cv2.GaussianBlur(
+        np.pad(data, ((pad, pad), (0, 0), (0, 0)), mode="wrap"),
+        (0, 0),
+        sigmaX=sigma_x,
+        sigmaY=sigma_y,
+    )[pad:-pad]
+    return field[..., :3] / (field[..., 3:] + damping)
+
+
+def local_balance(a, b, valid):
+    """Estimate local log gains on aligned, globally balanced strips."""
+    # Avoid carrying misregistered silhouettes into the color field. Normalize
+    # by the amount of usable evidence and wrap along the circular join.
+    residual = np.log(np.maximum(a, 1) / np.maximum(b, 1))
+    confidence = valid / (1 + (np.max(np.abs(residual), axis=2) / 0.1) ** 4)
+    local = _smooth_strip(residual, confidence, 6, 4, 0.012)
+    local = np.clip(local, -0.16, 0.16)
+    # In smooth areas a radial brightness falloff can affect both lenses.
+    # Measure the broad shading separately from registration or fine detail.
+    mid = a.shape[1] // 2 + 1
+    zone = np.hstack((a[:, :mid], b[:, mid:]))
+    colors = np.log(np.maximum(zone, 10))
+    colors[:, :mid] -= 0.5 * local[:, :mid]
+    colors[:, mid:] += 0.5 * local[:, mid:]
+    level = np.mean(colors, axis=1, keepdims=True)
+    flat = 1 / (1 + (np.max(colors.std(axis=1), axis=1) / 0.055) ** 4)
+    flat *= valid.mean(axis=1)
+    flat *= np.all((zone > 35) & (zone < 244), axis=(1, 2))
+    # Preserve natural gradients seen equally by both lenses.
+    mismatch = np.mean(np.abs(residual), axis=(1, 2))
+    flat *= np.minimum(1, mismatch / 0.02)
+    delta = np.clip(level - colors, -0.08, 0.08)
+    slope = _smooth_strip(delta, np.broadcast_to(flat[:, None], valid.shape), 2, 8, 0.065)
+    left = slope - 0.5 * local
+    right = slope + 0.5 * local
+    return left.astype("f"), right.astype("f")
+
+
+def balance_field(phi, theta, weight, table):
+    """Apply local gains over a wider band than the high-frequency join."""
+    distance = (theta - np.pi / 2) * (2 * R / np.pi)
+    x = np.clip(distance + COLOR_HALF, 0, 2 * COLOR_HALF)
+    y = phi * (table[0].shape[0] / (2 * np.pi))
+    x, y = x.astype("f", copy=False), y.astype("f", copy=False)
+    left, right = [
+        cv2.remap(field, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+        for field in table
+    ]
+    local = right + (left - right) * weight[..., None]
+    fade = smoothstep((COLOR_FADE - np.abs(distance)) / (COLOR_FADE - COLOR_HALF))
+    return np.exp(local * fade[..., None]).astype("f", copy=False)
 
 
 def subpixel(left, peak, right):

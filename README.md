@@ -31,6 +31,8 @@ Open a stitched 2:1 panorama or choose either file of a matching X3 pair. Keep b
 
 The Mac app, CLI and MCP tools automatically align paired X3 lenses before selection, tracking and export. Follow360 measures corresponding features around the lens overlap, adjusts the join for nearby objects and balances the two views using matching colors. It computes the stitch in camera coordinates. Stabilization and framing then sample those coordinates directly from the source pixels, so there is no intermediate panorama encode. A 2:1 video that is already stitched skips this step.
 
+Follow360 compares brightness and color at corresponding points around the join. It balances the two lenses overall, then corrects remaining local differences over a wider area than the blend used for fine detail. The adjustment fades toward each lens interior. This helps keep a subject sharp while reducing visible steps across smooth areas such as snow or sky. Clipped highlights, strong edges and weak matches limit the correction.
+
 The default field of view for each lens is 191°. To reproduce the previous face-search geometry, set `--lens-fov 200` for both CLI preview and export or `lens_fov=200` in both MCP calls. A custom lens angle, radius or rotation uses manual projection and bypasses automatic alignment and color matching. When a frame lacks reliable matches, the program falls back to the nominal lens projection. Inspect a crossing in the preview. Snow on a lens, rapid movement or a subject extremely close to the camera can still leave a visible seam.
 
 ## Select a subject

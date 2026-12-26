@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .stitch import EDGE_Z, X3_FOV, aligned_rays
+from .stitch import EDGE_Z, X3_FOV, aligned_rays, balance_field
 
 
 @dataclass
@@ -87,6 +87,12 @@ class View:
         )
 
 
+class LensMaps(list):
+    """Remap coordinates plus an optional low-resolution exposure field."""
+
+    balance = None
+
+
 def projection(images, lens, rays, width, height):
     x, y, z = cv2.split(rays)
     h, w = images[0].shape[:2]
@@ -104,8 +110,11 @@ def projection(images, lens, rays, width, height):
     theta = np.arccos(np.clip(z, -1, 1))
     table = getattr(images, "seam", None)
     aligned = table is not None and lens == Lens() and np.min(np.abs(z)) < EDGE_Z
+    maps = LensMaps()
     if aligned:
         phi, radial, angular, weight = aligned_rays(x, y, theta, table)
+        if images.balance is not None:
+            maps.balance = balance_field(phi, theta, weight, images.balance)
         weight = full(weight)
     else:
         band = np.deg2rad(min(4, (lens.lens_fov - 180) / 2))
@@ -115,7 +124,6 @@ def projection(images, lens, rays, width, height):
             * lens.radius
             / (np.deg2rad(lens.lens_fov) * np.maximum(np.hypot(x, y), 1e-7))
         )
-    maps = []
     for side, roll in enumerate((lens.front_roll, lens.back_roll)):
         if (side == 0 and weight.max() == 0) or (side == 1 and weight.min() == 1):
             maps.append(None)
@@ -152,9 +160,15 @@ def draw(images, mapping, interpolation=cv2.INTER_LINEAR, lens=None):
         if gains is not None:
             layer = cv2.transform(layer, np.diag(gains[side]))
         layers.append(layer)
-    if len(layers) == 1:
-        return layers[0]
-    return cv2.blendLinear(*layers, weight, 1 - weight)
+    result = (
+        layers[0] if len(layers) == 1 else cv2.blendLinear(*layers, weight, 1 - weight)
+    )
+    balance = getattr(maps, "balance", None)
+    if balance is not None:
+        if balance.shape != result.shape:
+            balance = cv2.resize(balance, (result.shape[1], result.shape[0]))
+        result = cv2.multiply(result, balance, dtype=cv2.CV_8U)
+    return result
 
 
 def preview(images, lens, width=1600, rotation=None):

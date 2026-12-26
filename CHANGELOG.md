@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match brightness and tint locally around the lens join. Reduce uneven shading on smooth surfaces while keeping the narrow blend for fine detail. Add automated checks for exposure, tint, wraparound, real scene gradients and clipping.
+
 - Align overlapping fisheye images and match their colors before tracking or framing. The preview, selection tracker, reference-face search and export use the same stitching method. Already-stitched panoramas pass through unchanged.
 - Use 191° for the default X3 lens angle across all tools. Explicit custom geometry keeps manual projection. For previous face previews and exports, select 200°.
 - Fall back to nominal geometry on textureless frames. Occlusion and large differences in viewpoint can still affect the join.

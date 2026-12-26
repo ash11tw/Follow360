@@ -245,6 +245,51 @@ class Tests(unittest.TestCase):
             raw.draw(list(first)).image, custom.draw(first).image
         )
 
+    def test_local_exposure_and_tint(self):
+        """Changing lighting around the ring cannot be fixed by one global gain."""
+        from follow360.stitch import HALF, ROWS, SECTORS, STEP, color_gains
+
+        y = np.arange(-STEP, ROWS + STEP, dtype="f")[:, None, None]
+        x = np.arange(-HALF, HALF + 1, dtype="f")[None, :, None]
+        tint = np.array([0.08, 0.05, 0.03], dtype="f")
+        difference = np.cos(y * (2 * np.pi / ROWS)) * tint + 0.001 * x
+        strips = [165 * np.exp(sign * difference) for sign in (1, -1)]
+        seam = np.zeros((SECTORS, 3), dtype="f")
+        gains, (left, right) = color_gains(strips, seam)
+        corrected = []
+        for strip, gain, field in zip(strips, gains, (left, right)):
+            half = field.shape[1] // 2
+            zone = strip[STEP:-STEP:3, HALF - half : HALF + half + 1]
+            corrected.append(zone * gain * np.exp(field))
+        error = np.abs(corrected[0] - corrected[1])
+        self.assertLess(np.percentile(error, 90), 3)
+        # Both ends of the table are neighbours on the sphere.
+        np.testing.assert_allclose(left[0], left[-1], atol=0.002)
+
+    def test_preserve_scene_gradient_and_reject_clipping(self):
+        from follow360.stitch import HALF, ROWS, SECTORS, STEP, color_gains
+
+        shape = (ROWS + 2 * STEP, 2 * HALF + 1, 3)
+        ramp = np.linspace(120, 156, shape[1], dtype="f")
+        strip = np.broadcast_to(ramp[None, :, None], shape).copy()
+        seam = np.zeros((SECTORS, 3), dtype="f")
+        gains, fields = color_gains([strip, strip], seam)
+        np.testing.assert_allclose(gains, 1, atol=1e-6)
+        np.testing.assert_allclose(fields, 0, atol=1e-6)
+        clipped = np.full_like(strip, 255)
+        self.assertEqual(color_gains([strip, clipped], seam), (None, None))
+
+    def test_balance_fade_and_wrapping(self):
+        from follow360.stitch import COLOR_FADE, COLOR_HALF, R, balance_field
+
+        angles = np.array([[-0.01, 0, 0.01]], dtype="f")
+        distance = np.array([[-COLOR_FADE - 1, 0, COLOR_FADE + 1]], dtype="f")
+        theta = np.pi / 2 + distance * (np.pi / (2 * R))
+        table = np.full((128, 2 * COLOR_HALF + 1, 3), 0.05, dtype="f")
+        gain = balance_field(angles, theta, np.ones_like(theta), (table, table))
+        np.testing.assert_allclose(gain[0, [0, 2]], 1.0)
+        np.testing.assert_allclose(gain[0, 1], np.exp(0.05), rtol=1e-6)
+
     def test_textureless_pair_falls_back(self):
         from follow360.stitch import StitchedPair
 
