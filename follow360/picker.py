@@ -1,0 +1,155 @@
+"""Select an object on a local 360 preview. Tk is optional outside the Mac picker."""
+
+import base64
+
+import cv2
+
+from .subject import attitudes, selection_frame, selection_pixels
+
+
+def select_box(source, stabilize):
+    try:
+        import tkinter as tk
+        from tkinter import ttk
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install Tk for your Python (Homebrew python-tk@3.12) or use the track command."
+        ) from exc
+    rotations = attitudes(source, stabilize)
+    root = tk.Tk()
+    root.title("Follow360  ·  Select a subject")
+    root.resizable(False, False)
+    root.configure(bg="#111b25")
+    width = min(
+        1280, root.winfo_screenwidth() - 100, 2 * (root.winfo_screenheight() - 280)
+    )
+    width = max(540, width // 2 * 2)
+    height = width // 2
+    duration = float(source.frames / source.fps)
+    frame = tk.IntVar(value=0)
+    status = tk.StringVar()
+    time_text = tk.StringVar()
+    end_text = tk.StringVar(value="")
+    state = {}
+    result = []
+    tk.Label(
+        root,
+        text="Drag a box around one person or object",
+        bg="#111b25",
+        fg="white",
+        font=("Helvetica", 18, "bold"),
+        anchor="w",
+    ).pack(fill="x", padx=18, pady=12)
+    canvas = tk.Canvas(
+        root,
+        width=width,
+        height=height,
+        highlightthickness=0,
+        cursor="crosshair",
+        bg="black",
+    )
+    canvas.pack()
+
+    def load(*_):
+        state.clear()
+        canvas.delete("all")
+        start = float(frame.get() / source.fps)
+        time_text.set(f"Start  {start:.2f} s")
+        try:
+            pano = selection_frame(source, start, rotations)
+            small = cv2.resize(pano, (width, height), interpolation=cv2.INTER_AREA)
+            png = cv2.imencode(".png", small)[1]
+            state["image"] = tk.PhotoImage(data=base64.b64encode(png))
+            canvas.create_image(0, 0, anchor="nw", image=state["image"])
+            state["start"] = start
+            status.set(
+                "Pick a clear, distinctive area. Tracking runs forward from this frame."
+            )
+        except (ValueError, OSError) as error:
+            status.set(str(error))
+
+    def begin(event):
+        if "image" in state:
+            canvas.delete("selection")
+            state.pop("box", None)
+            state["origin"] = (event.x, event.y)
+
+    def drag(event):
+        if "origin" not in state:
+            return
+        x, y = state["origin"]
+        x1, x2 = sorted((x, max(0, min(event.x, width))))
+        y1, y2 = sorted((y, max(0, min(event.y, height))))
+        canvas.delete("selection")
+        for color, thickness in (("#101b25", 4), ("#49efba", 2)):
+            canvas.create_rectangle(
+                x1, y1, x2, y2, outline=color, width=thickness, tags="selection"
+            )
+        state["box"] = [x1 / width, y1 / height, (x2 - x1) / width, (y2 - y1) / height]
+        status.set(
+            "Drag again to change the selection. Leave End blank to follow until the clip ends or the subject is lost."
+        )
+
+    def accept():
+        try:
+            if "box" not in state:
+                raise ValueError("Draw a box on the preview first.")
+            selection_pixels(state["box"])
+            end = float(end_text.get()) if end_text.get().strip() else duration
+            if (
+                not state["start"] < end <= duration
+                or round(end * float(source.fps)) - frame.get() < 2
+            ):
+                raise ValueError(
+                    "Choose a later end time within the video, or leave End blank."
+                )
+        except ValueError as error:
+            status.set(str(error))
+            return
+        result.append((state["box"], state["start"], end))
+        root.destroy()
+
+    canvas.bind("<ButtonPress-1>", begin)
+    canvas.bind("<B1-Motion>", drag)
+    canvas.bind("<ButtonRelease-1>", drag)
+    bar = tk.Frame(root, bg="#111b25")
+    bar.pack(fill="x", padx=16, pady=(10, 0))
+
+    def label(**kwargs):
+        tk.Label(bar, bg="#111b25", fg="#f2f5f9", **kwargs).pack(side="left", padx=5)
+
+    label(textvariable=time_text, width=15)
+    slider = tk.Scale(
+        bar,
+        variable=frame,
+        from_=0,
+        to=source.frames - 2,
+        orient="horizontal",
+        showvalue=False,
+        highlightthickness=0,
+        bg="#111b25",
+        troughcolor="#43515e",
+    )
+    slider.pack(side="left", expand=True, fill="x", padx=8)
+    slider.bind("<ButtonRelease-1>", load)
+    slider.bind("<KeyRelease>", load)
+    label(text=f"End (s)  /  {duration:.2f}")
+    ttk.Entry(bar, textvariable=end_text, width=9).pack(side="left", padx=6)
+    ttk.Button(bar, text="Cancel", command=root.destroy).pack(side="left", padx=4)
+    ttk.Button(bar, text="Use selection", command=accept).pack(side="left", padx=4)
+    tk.Label(
+        root,
+        textvariable=status,
+        anchor="w",
+        fg="#9de8da",
+        bg="#111b25",
+        wraplength=width - 36,
+    ).pack(fill="x", padx=18, pady=12)
+    root.bind("<Escape>", lambda _: root.destroy())
+    root.bind("<Return>", lambda _: accept())
+    load()
+    root.lift()
+    root.mainloop()
+    if not result:
+        raise SystemExit()
+    return result[0]

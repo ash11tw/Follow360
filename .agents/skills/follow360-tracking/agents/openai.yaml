@@ -1,6 +1,6 @@
 interface:
-  display_name: "Follow360 Rider Tracking"
-  short_description: "Review and stabilize Insta360 snowboard footage"
-  default_prompt: "Use $follow360-tracking to follow the saved snowboarder in the newest X3 recording and make a stabilized portrait edit."
+  display_name: "Follow360 Subject Tracking"
+  short_description: "Follow people and objects in 360° video"
+  default_prompt: "Use $follow360-tracking to help me select a subject in 360° footage and export a balanced edit."
 policy:
   allow_implicit_invocation: true

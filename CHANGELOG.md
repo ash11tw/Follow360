@@ -1,10 +1,18 @@
 # Follow360 release notes
 
+## v0.2.0 — Select a person or object
+
+- Drag a box on a local 360° preview. Follow a subject from any clear start frame without a face photo or a specific outfit.
+- Use the Mac picker, the `selection` and `track` commands, or the `subject_preview` and `start_subject_export` MCP tools. The tracker follows across the panorama seam and reports when it stops early.
+- The AI guide starts with the user's chosen subject. Optional personal notes stay in an ignored local file unless explicitly requested. Recording-specific launchers, camera paths and MCP presets have been retired from the public package.
+- Reference-face matching and reviewed keyframes remain available. Face models download only when needed.
+- Fast motion, changing appearance, similar subjects and obstructions can still cause tracking errors. Check the output before sharing.
+
 ## v0.1.2 — Balanced framing
 
 - Reduce digital zoom on distant subjects. Wider views keep their angle. The framing change leaves tracking direction, stabilization, shot timing and audio intact.
 - Use cubic interpolation when rendering Balanced views from the original footage. Choose Original to restore the previous crop and sampling.
-- Select framing in the Mac face workflow, CLI, Python or MCP. The 049 and yellow-hood launchers default to Balanced.
+- Select framing in the Mac face workflow, CLI, Python or MCP. The original example launchers default to Balanced.
 
 ## v0.1.1 — MIT license
 
@@ -24,10 +32,10 @@ Follow360 turns a 360° recording into a portrait or landscape video centered on
 
 ### Verification and limitations
 
-Six offline regression tests cover camera paths, seam crossing, gyro correction, recording order, pairing, export and audio behavior. A fresh MCP session discovered the workflow, listed 12 real X3 pairs and rendered a 31-frame portrait sample with decodable stereo audio. The saved 049 edit contains 3,534 frames in 12 shots.
+Six offline regression tests cover camera paths, seam crossing, gyro correction, recording order, pairing, export and audio behavior. A fresh MCP session discovered the workflow, listed 12 real X3 pairs and rendered a 31-frame portrait sample with decodable stereo audio. A saved edit contains 3,534 frames in 12 shots.
 
 The Finder dialogs have not been tested end to end. Gyro review currently requires paired 29.97 fps X3 footage with motion metadata. Other cameras and firmware are unverified. A helmet or a distant subject may prevent face matching. New masked-rider edits need reviewed positions.
 
 ### Installation
 
-See the [quick start](README.md#quick-start-on-a-mac). Setup requires network access for Python packages and model weights. Rendering can run offline after setup.
+See the [quick start](README.md#quick-start-on-a-mac). In this version setup required network access for Python packages and model weights. Rendering could run offline after setup.

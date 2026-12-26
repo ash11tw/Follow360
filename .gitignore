@@ -34,4 +34,6 @@ models/
 *.wav
 *.m4a
 *.npz
-!follow360/track049.npz
+*.local.md
+private/
+*.local.command

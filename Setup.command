@@ -13,12 +13,12 @@ python3.12 -m venv .venv
 import json
 from pathlib import Path
 import av
-from follow360.faces import weights
 from follow360.server import serve
 av.Codec("libx264", "w")
-for key in ("yunet","sface"):
-    print("Checking",key)
-    weights(key)
+try:
+    import tkinter
+except ImportError:
+    print("For mouse selection install Tk for Python 3.12, for example brew install python-tk@3.12. CLI box selection works without Tk.")
 folder = Path.home() / "Movies/Follow360"
 folder.mkdir(exist_ok=True,parents=True)
 app = Path.cwd()

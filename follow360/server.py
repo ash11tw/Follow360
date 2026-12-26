@@ -8,7 +8,7 @@ from uuid import uuid4
 import cv2
 from mcp.server.fastmcp import FastMCP
 
-from . import review
+from . import review, subject
 from .export import export
 from .projection import Lens, preview
 from .source import Source, pair
@@ -24,32 +24,43 @@ def serve(folder, output_folder=None):
     server = FastMCP(
         "Follow360",
         instructions=(
-            "For snowboard edits or the yellow-hood rider, call tracking_guide first. "
-            "Use list_recordings for camera order. Replay extended_049 only for its original "
-            "recording. For new rides review sparse keyframes and stabilize locally."
+            "Ask what to follow if unspecified. Read tracking_guide. Use subject_preview "
+            "and start_subject_export for a selected person or object, start_export for "
+            "a reference face or start_reviewed_export for checked camera angles."
         ),
     )
 
     @server.tool()
-    def tracking_guide() -> str:
-        """Read the saved rider clues, preferred edit and local tracking procedure."""
+    def tracking_guide(use_local_profile: bool = False) -> str:
+        """Read the workflow. Include subject.local.md only when the user requests their saved subject."""
         path = (
             Path(__file__).resolve().parents[1]
             / ".agents/skills/follow360-tracking/SKILL.md"
         )
-        return path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+        guide = path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+        if use_local_profile:
+            profile = Path(__file__).resolve().parents[1] / "subject.local.md"
+            if profile.is_symlink() or not profile.is_file():
+                raise ValueError(
+                    "No local subject profile. Ask the user which subject to follow."
+                )
+            guide += (
+                "\n\n## Local subject notes\n"
+                + profile.read_text(encoding="utf-8")[:4000]
+            )
+        return guide
 
     @server.resource("follow360://tracking/guide", mime_type="text/markdown")
     def guide_resource() -> str:
-        """The saved Follow360 rider tracking guide."""
+        """Follow360 subject tracking guide."""
         return tracking_guide()
 
     @server.prompt()
-    def track_rider(video: str = "newest") -> str:
-        """Apply the saved snowboard workflow to the requested recording."""
+    def track_subject(target: str, video: str = "newest") -> str:
+        """Plan an edit around the subject specified by the user."""
         return (
             tracking_guide()
-            + f"\n\nMake the preferred edit for this recording: {video!r}."
+            + f"\n\nFollow {target!r} in {video!r}. Confirm the selection if ambiguous."
         )
 
     @server.tool()
@@ -220,26 +231,38 @@ def serve(folder, output_folder=None):
         return launch(job)
 
     @server.tool()
-    def yellow_hood_reel(
-        output: str, stabilize: bool = False, framing: Framing = "balanced"
-    ) -> dict:
-        """Render the five reviewed yellow-hood snowboard shots from X3 042, 037 and 038 with original sound. Supply a new MP4 filename."""
-        from .hood import reel
-
-        target = result_path(output)
-        return launch(
-            lambda update: reel(
-                root, target, update, stabilize=stabilize, framing=framing
-            )
-        )
+    def subject_preview(video: str, start: float = 0, stabilize: bool = False) -> dict:
+        """Save a local panorama for selecting a box. Match start and stabilization on export."""
+        src = Source(*inputs(video, None))
+        image = subject.selection_frame(src, start, subject.attitudes(src, stabilize))
+        saved = review.save(image, result_path(f"selection-{uuid4().hex}.jpg"))
+        return {
+            **saved,
+            "start": start,
+            "duration": float(src.frames / src.fps),
+            "stabilize": stabilize,
+        }
 
     @server.tool()
-    def extended_049(output: str, framing: Framing = "balanced") -> dict:
-        """Render the stabilized portrait edit with sound. Balanced reduces tight zoom. Original restores the previous crop."""
-        from .recording049 import recreate
-
+    def start_subject_export(
+        video: str,
+        output: str,
+        box: list[float],
+        start: float = 0,
+        end: float | None = None,
+        mode: Literal["portrait", "landscape"] = "portrait",
+        stabilize: bool = False,
+        framing: Framing = "balanced",
+    ) -> dict:
+        """Track forward from [left, top, width, height] fractions of subject_preview. No reference photo. End is exclusive. Check stopped_early in export_status."""
+        subject.selection_pixels(box)
+        src = Source(*inputs(video, None))
         target = result_path(output)
-        return launch(lambda update: recreate(root, target, update, framing=framing))
+        return launch(
+            lambda update: subject.export_subject(
+                src, target, box, start, end, mode, stabilize, framing, update
+            )
+        )
 
     def launch(job):
         nonlocal state

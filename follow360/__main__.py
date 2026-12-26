@@ -12,11 +12,31 @@ from .source import Source
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Track one person in X3 footage locally"
+        description="Track a selected subject or reference face in 360 footage locally"
     )
     commands = parser.add_subparsers(dest="action", required=True)
     server = commands.add_parser("mcp")
     server.add_argument("folder", type=Path)
+    track = commands.add_parser("track", help="Track a selected person or object")
+    seed = commands.add_parser("selection", help="Save a panorama for box selection")
+    for sub in (track, seed):
+        sub.add_argument("video")
+        sub.add_argument("output")
+        sub.add_argument("--start", type=float, default=0)
+        sub.add_argument("--stabilize", action="store_true")
+    track.add_argument("--end", type=float)
+    track.add_argument(
+        "--box",
+        nargs=4,
+        type=float,
+        metavar=("LEFT", "TOP", "WIDTH", "HEIGHT"),
+        required=True,
+        help="Fractions of the selection panorama",
+    )
+    track.add_argument("--mode", choices=("portrait", "landscape"), default="portrait")
+    track.add_argument(
+        "--framing", choices=("balanced", "original"), default="balanced"
+    )
     run = commands.add_parser("export")
     look = commands.add_parser("preview")
     for command in (run, look):
@@ -53,6 +73,24 @@ def main():
         from .server import serve
 
         return serve(args["folder"])
+
+    def progress(stage, n, total):
+        print(f"\r{stage} {n}/{total or '?'}     ", file=sys.stderr, end="", flush=True)
+
+    if action in ("selection", "track"):
+        from .review import save
+        from .subject import attitudes, export_subject, selection_frame
+
+        source = Source(args.pop("video"))
+        if action == "selection":
+            image = selection_frame(
+                source, args["start"], attitudes(source, args["stabilize"])
+            )
+            result = save(image, args["output"])
+        else:
+            result = export_subject(source, progress=progress, **args)
+        print(json.dumps(result, indent=2))
+        return
     lens = Lens(**{key: args.pop(key) for key in Lens.__annotations__})
     if action == "preview":
         path = Path(args["output"])
@@ -64,9 +102,6 @@ def main():
         if not images or not cv2.imwrite(str(path), preview(images, lens)):
             raise ValueError("Check timestamp and output folder")
         return
-
-    def progress(stage, n, total):
-        print(f"\r{stage} {n}/{total or '?'}     ", file=sys.stderr, end="", flush=True)
 
     print(json.dumps(export(**args, lens=lens, progress=progress), indent=2))
 

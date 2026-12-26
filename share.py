@@ -18,28 +18,25 @@ FILES = (
     ".agents/skills/follow360-tracking/agents/openai.yaml",
     "Setup.command",
     "Follow360.command",
-    "Stabilized 049.command",
-    "Yellow Hood.command",
     "Share.command",
     "requirements.txt",
     "mcp_start.py",
     "share.py",
     "test_follow360.py",
-    "follow360/track049.npz",
 )
 MODULES = (
     "__init__",
     "__main__",
     "export",
     "faces",
-    "hood",
     "mac",
+    "picker",
     "projection",
-    "recording049",
     "review",
     "server",
     "source",
     "stabilize",
+    "subject",
 )
 
 

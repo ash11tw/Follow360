@@ -169,6 +169,11 @@ def export_reviewed(
         raise ValueError("Choose portrait or landscape and a new MP4 filename")
     progress("stabilizing", 0, source.frames)
     ranges = camera_ranges(source, shots, orientation(source))
+    return render_ranges(source, dest, ranges, mode, progress, framing, True)
+
+
+def render_ranges(source, output, ranges, mode, progress, framing, stabilized):
+    dest = Path(output)
     with TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / "render.mp4"
         render(
@@ -199,7 +204,7 @@ def export_reviewed(
         "output": str(dest),
         "audio": bool(source.audio),
         "size": SIZES[mode],
-        "stabilized": True,
+        "stabilized": stabilized,
         "framing": framing,
         "cuts_seconds": [
             [float(a / source.fps), float(b / source.fps)] for a, b, _ in ranges

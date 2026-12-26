@@ -43,7 +43,7 @@ def timeline(hits, step, fps, length, gap, refine=None, attitude=None):
         )
         # Limit zoom to 2x. Smooth it over about one second to avoid pumping.
         zoom = np.clip(0.075 / np.maximum(sizes, 0.001), 1, 2)
-        # Widen for near-camera riders to leave room for a helmet.
+        # Leave room above the head for close subjects.
         zoom *= np.clip(0.24 / np.maximum(sizes, 0.001), 0.71, 1.0)
         z = np.interp(indices, frames, zoom)
         pad = round(fps / 2)

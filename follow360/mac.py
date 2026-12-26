@@ -37,8 +37,13 @@ def main():
         'POSIX path of (choose file with prompt "Choose an X3 INSV or a stitched 2:1 MP4")'
     )
     src = Source(video)
+    selecting = choose(
+        "What would you like to follow?",
+        "Select a person or object",
+        "Match a reference face",
+    ).startswith("Select")
     lens = Lens()
-    if len(src.tracks) == 2 or src.layout == "packed":
+    if not selecting and (len(src.tracks) == 2 or src.layout == "packed"):
         _, images = next(src.images(small=True))
         with tempfile.TemporaryDirectory() as tmp:
             for i in range(20):
@@ -72,9 +77,6 @@ def main():
         stabilize = choose(
             "Camera movement", "Stabilize with X3 gyro", "Original movement"
         ).startswith("Stabilize")
-    photo = ask(
-        'POSIX path of (choose file with prompt "Choose a JPG or PNG with one clear face")'
-    )
     mode = choose("Output shape", "Portrait 9:16", "Landscape 16:9").split()[0].lower()
     framing = (
         choose(
@@ -85,20 +87,29 @@ def main():
         .split()[0]
         .lower()
     )
-    search = choose(
-        "Search mode",
-        "Standard",
-        "Fast (X3 with matching LRV, close faces)",
-        "Small or distant (slower)",
-    )
-    gap = float(
-        choose(
-            "How long should the camera follow through a missed face match?",
-            "0.4 seconds",
-            "1.2 seconds",
-            "0 seconds",
-        ).split()[0]
-    )
+    if selecting:
+        from .picker import select_box
+        from .subject import export_subject
+
+        box, start, end = select_box(src, stabilize)
+    else:
+        photo = ask(
+            'POSIX path of (choose file with prompt "Choose a JPG or PNG with one clear face")'
+        )
+        search = choose(
+            "Search mode",
+            "Standard",
+            "Fast (X3 with matching LRV, close faces)",
+            "Small or distant (slower)",
+        )
+        gap = float(
+            choose(
+                "How long should the camera follow through a missed face match?",
+                "0.4 seconds",
+                "1.2 seconds",
+                "0 seconds",
+            ).split()[0]
+        )
     dest = ask(
         'POSIX path of (choose file name with prompt "Save a new MP4" default name "Follow360.mp4")'
     )
@@ -108,19 +119,28 @@ def main():
     def show(stage, n, total):
         print(f"\r{stage} {n}/{total or '?'}     ", end="", flush=True)
 
-    result = export(
-        video,
-        photo,
-        dest,
-        lens,
-        mode=mode,
-        stabilize=stabilize,
-        framing=framing,
-        gap=gap,
-        distant=search.startswith("Small"),
-        fast=search.startswith("Fast"),
-        progress=show,
-    )
+    if selecting:
+        result = export_subject(
+            src, dest, box, start, end, mode, stabilize, framing, show
+        )
+        if result["stopped_early"]:
+            print(
+                f"\nSelection lost at {result['tracked_until']:.2f} s. Export ends at the last match."
+            )
+    else:
+        result = export(
+            video,
+            photo,
+            dest,
+            lens,
+            mode=mode,
+            stabilize=stabilize,
+            framing=framing,
+            gap=gap,
+            distant=search.startswith("Small"),
+            fast=search.startswith("Fast"),
+            progress=show,
+        )
     print("\nSaved", result["output"])
     if not result["audio"]:
         print("No audio track in source.")

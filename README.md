@@ -1,21 +1,21 @@
 # Follow360
 
-**A local Insta360 X3 video editor for macOS.** Follow a person through a 360° recording and export a conventional portrait or landscape video. Follow360 combines a virtual camera, gyro stabilization and the original camera audio. You can operate it through Mac dialogs, Python, the command line or a local MCP client.
+**Choose a subject in a 360° video and export a portrait or landscape clip that follows it.** Draw a box around a person, pet, car, bike or another visible object. Follow360 tracks the selected area locally with OpenCV. You can also use a reference face or direct the camera with keyframes.
 
-**Experimental preview.** This independent project has no affiliation with Insta360. Bring your own footage. The repository contains no videos, reference photos, face embeddings or model weights.
+Experimental macOS project for Insta360 X3 pairs and stitched 2:1 panoramas. This independent project has no affiliation with Insta360. No footage, personal subject profile or downloaded model weights are included.
 
 ## Choose a workflow
 
 | Goal | Start here | What you need |
 | --- | --- | --- |
-| Follow someone with a visible face | `Follow360.command` | A clear, single-person reference photo and a paired X3 recording or stitched panorama |
-| Follow a helmeted rider through distant passes | [Reviewed tracking](#reviewed-tracking) | Paired 29.97 fps X3 originals with motion data and a few checked positions per shot |
-| Work with an AI assistant | [AI and MCP](#ai-and-mcp) | A project-aware assistant or a local MCP client |
-| Rebuild an example edit | [Recording-specific presets](#recording-specific-presets) | The exact original recordings, which are excluded from this repository |
+| Follow a visible person or object | [Box selection](#select-a-subject) | A clear view of one distinctive area |
+| Find a person by face | Match a reference face | A sharp photo of a single face and permission to process it |
+| Correct a tricky path or edit several shots | [Reviewed tracking](#reviewed-tracking) | Paired 29.97 fps X3 footage with motion data and at least two positions per shot |
+| Use an AI assistant | [AI and MCP](#ai-and-mcp) | A project-aware assistant or a local MCP client |
 
 ## Quick start on a Mac
 
-Tested on Apple Silicon. Use macOS 14 or later and Python 3.12. Run the commands from the cloned project folder.
+Tested on Apple Silicon. Use macOS 14 or later and Python 3.12 with Tk for the visual picker. If using Homebrew, install both with `brew install python@3.12 python-tk@3.12`. Run these commands from the project directory.
 
 ```sh
 bash Setup.command
@@ -23,27 +23,34 @@ bash Setup.command
 bash Follow360.command
 ```
 
-Setup creates a project environment, installs the packages in `requirements.txt`, verifies the H.264 encoder and downloads two OpenCV Zoo models with SHA-256 checks. It also creates `~/Movies/Follow360` and writes local MCP settings. Once setup is complete, the video pipeline can run offline.
+Setup creates a virtual environment, installs the requirements, checks the H.264 encoder and creates `~/Movies/Follow360` and local MCP settings. Selection tracking needs no model downloads. Reference-face matching downloads and verifies two models on first use.
 
-1. Keep both lenses together with their original names, such as `VID_20250101_123456_00_001.insv` and `VID_20250101_123456_10_001.insv`. Choose either lens. Keep the matching LRV file for optional fast previews.
-2. For a face edit, inspect the panorama, adjust lens alignment if needed and select a sharp photo of one person. Start with Standard search. Small or distant search is slower. Fast search uses the low-resolution proxy and can miss people.
-3. Choose a new MP4 filename. Keep Terminal open through rendering. Review the result for missed passes, identity switches and seam artifacts.
+Open a stitched 2:1 panorama or choose either file of a matching X3 pair. Keep both original lenses together, for example `VID_20250101_123456_00_001.insv` and `VID_20250101_123456_10_001.insv`. An optional matching LRV file speeds up some previews and face searches.
 
-Output is H.264 at the recording frame rate, either **1080 × 1920** or **1920 × 1080**. Audio follows the selected cuts and is re-encoded as 48 kHz stereo AAC. Multichannel audio is downmixed. A silent source produces a silent video. No music is added.
+## Select a subject
+
+1. Open **Follow360.command** and choose **Select a person or object**. Choose stabilization when available, the output shape and framing.
+2. Move the slider to a frame where the subject is clearly visible. Drag a snug box around a distinctive, textured part of it. Redraw to correct the selection. Moving the slider resets the box.
+3. Optionally set **End** in seconds from the start of the recording. Click **Use selection** and pick a new MP4 name. Keep Terminal open while the program tracks and renders.
+4. Check the result. Tracking proceeds forward from your chosen frame, including across the panorama seam. If tracking stops early, pick another clear frame to start a new clip.
+
+Follow360 compares the original patch with nearby candidates and updates its appearance and size over time. This is visual matching. Similar objects, rapid motion, occlusion, rotation and changes in lighting can lead to drift or early termination. The program can bridge brief misses. It stops after sustained weak matches and reports the last tracked time. It cannot reliably recognize the same object after it leaves the scene.
+
+Output is H.264 at the source frame rate, either **1080 × 1920** or **1920 × 1080**. Camera audio follows the cuts and is re-encoded as 48 kHz stereo AAC. A silent source stays silent.
 
 ## Framing
 
-**Balanced** is the default for exports and portrait review crops. It eases back on the tightest zooms so the rider stays in context and the image needs less enlargement. The camera still follows the same direction. In portrait, a requested 16° view becomes about 25°, a 30° view becomes 33.5°, and views of 53° or wider keep their angle. Landscape keeps angles of 88° or wider. Balanced uses cubic interpolation when sampling the original images. It cannot recover detail hidden by snow or blur.
+**Balanced** is the default for exports and portrait review crops. It eases back on the tightest zooms so the subject stays in context and the image needs less enlargement. The camera still follows the same direction. In portrait, a requested 16° view becomes about 25°, a 30° view becomes 33.5°, and views of 53° or wider keep their angle. Landscape keeps angles of 88° or wider. Balanced uses cubic interpolation when sampling the original images. It cannot recover detail hidden by snow or blur.
 
-Choose **Original** for the previous tighter crop and interpolation. The Mac face workflow offers both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools. The two preset launchers use Balanced. To repeat the previous 049 edit, call `extended_049` with `framing="original"` and a new output name.
+Choose **Original** for the previous tighter crop and interpolation. The Mac workflows offers both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools.
 
 For manual keyframes, keep the requested angle as your input. The portrait `review_frame` tool returns the displayed angle in `horizontal_fov`. Feeding that adjusted value back into Balanced would widen it again.
 
 ## Reviewed tracking
 
-A snowboarder may change jackets, turn away, wear goggles or shrink to a few pixels. Confirm the rider in a clear frame, then follow the motion in both directions. Check crossings and keep distant passes when the trajectory is continuous. Split a shot when identity is uncertain.
+For fast action or occlusions, confirm the subject in clear frames and follow its path in both directions. Check crossings and split the shot if identity becomes uncertain.
 
-The review tools use a gyro-level panorama. Mark the center of the rider in several frames. A keyframe contains **source seconds, yaw, pitch and horizontal field of view**. All angles are degrees. At panorama pixel (x, y), yaw is `360 * (x / width - 0.5)` and pitch is `180 * (0.5 - y / (height - 1))`. Use the individual panorama dimensions for each row of a strip.
+The review tools use a gyro-level panorama. Mark the center of the subject in several frames. A keyframe contains **source seconds, yaw, pitch and horizontal field of view**. All angles are degrees. At panorama pixel (x, y), yaw is `360 * (x / width - 0.5)` and pitch is `180 * (0.5 - y / (height - 1))`. Use the individual panorama dimensions for each row of a strip.
 
 Run this example with the project Python. Replace the example filename and positions with measurements from your footage. The values below demonstrate a one-second shot.
 
@@ -62,28 +69,39 @@ shots = [[[0, -76.5, -26.5, 42], [0.5, -82.75, -20.5, 36], [1, -84.5, -16.75, 30
 export_reviewed(source, media / "reviewed.mp4", shots)
 ```
 
-Supply at least two distinct frames per shot. Keep shots ordered and separate. Endpoints are inclusive. Let distant subjects occupy less of the frame and leave room for the board on close passes. Follow360 interpolates across the 360° seam, smooths framing and zoom inside each shot, compensates for motion and renders from the originals. Selecting the correct person in new footage still requires review.
+Supply at least two distinct frames per shot. Keep shots ordered and separate. Endpoints are inclusive. Let distant subjects occupy less of the frame and leave room for motion on close passes. Follow360 interpolates across the 360° seam, smooths framing and zoom inside each shot, compensates for motion and renders from the originals. Selecting the correct person in new footage still requires review.
 
 ## AI and MCP
 
-Open the project in an assistant that reads [AGENTS.md](AGENTS.md) or load the [tracking skill](.agents/skills/follow360-tracking/SKILL.md). The example profile uses a yellow hood and white pants with green stripes. Supply your own subject cues when following another rider.
+Open the project in an assistant that reads [AGENTS.md](AGENTS.md) or load the [tracking skill](.agents/skills/follow360-tracking/SKILL.md). Describe your target, select a box or provide a reference photo. You can save recurring preferences in an optional `subject.local.md` in the project root. Git and the sharing script exclude this file. Asking MCP for `tracking_guide(use_local_profile=true)` sends up to 4,000 characters of those notes to the client.
 
-> Read the Follow360 tracking guide. Review the newest X3 pair, include confirmed distant passes, and make a stabilized portrait edit with camera audio. Flag any uncertain sections.
+> Follow the bicycle with the front basket from the 12-second mark. Keep it in view as it turns, use balanced framing and preserve the camera sound. Tell me if tracking stops early.
 
 For a local stdio MCP client, merge the `follow360` entry from the generated `mcp-config.json` into the client's server configuration and restart the connection. Setup defaults to `~/Movies/Follow360`. You can pass a dedicated input directory and a separate **existing** output directory as arguments to `mcp_start.py`. Restrict access to folders containing only trusted project media.
 
 | MCP interface | Purpose |
 | --- | --- |
-| `tracking_guide`, `track_rider` prompt, `follow360://tracking/guide` resource | Read the saved procedure |
+| `tracking_guide`, `track_subject` prompt, `follow360://tracking/guide` resource | Read the saved procedure |
 | `list_recordings`, `list_media` | Find complete pairs by camera timestamp or inspect available files |
 | `review_strip`, `review_frame`, `start_reviewed_export` | Scout, check positions and render a level camera path |
 | `stitch_preview`, `start_export` | Preview the raw stitch and run the reference-face workflow |
-| `extended_049`, `yellow_hood_reel` | Replay the recording-specific presets |
+| `subject_preview`, `start_subject_export` | Choose and follow a person or object from a bounding box |
 | `export_status`, `cancel_export` | Monitor or stop the active job |
 
 Keep the client and server running through export. Only one export runs at a time. Review tools save JPEGs locally and return paths. The assistant needs local file access to inspect them. The raw stitch preview uses different coordinates from the level tracking tools.
 
 ## Command line
+
+Save a preview, measure a box on that specific image, then export. The four box values below are examples. Use left, top, width and height as fractions of the preview dimensions. The origin is the top left. For example, a box starting at (640, 320) with size 160 × 120 in a 1600 × 800 preview becomes `0.4 0.4 0.1 0.15`. Use the same start and stabilization settings in both commands. End time is exclusive.
+
+```sh
+.venv/bin/python -m follow360 selection panorama.mp4 select.jpg --start 12
+.venv/bin/python -m follow360 track panorama.mp4 subject.mp4 --start 12 --end 28 --box 0.4 0.4 0.1 0.15
+```
+
+MCP uses the same box format with `subject_preview` and `start_subject_export`. For X3 gyro support add `--stabilize` to both CLI commands, or set `stabilize=true` on both MCP tools. The tracker follows one selection at a time. The preview must show your selection in one piece. Use a later start frame if it straddles the seam.
+
+### Reference-face commands
 
 ```sh
 .venv/bin/python -m follow360 preview ~/Movies/Follow360/VID_20250101_123456_00_001.insv check.jpg --seconds 1
@@ -94,24 +112,18 @@ Keep the client and server running through export. Only one export runs at a tim
 
 The face workflow accepts a full 2:1 equirectangular video. Use `--stabilize` only on compatible X3 pairs. Use `--fast` or `--distant` individually. Higher face thresholds reduce false positives but may miss matches. A longer `--gap` bridges short head turns and can retain unwanted frames.
 
-## Recording-specific presets
-
-The 049 example replays 12 reviewed shots, about 118 seconds, including distant riding. The compressed file `follow360/track049.npz` contains frame ranges, camera transforms and field-of-view values. The five-shot yellow-hood example follows color within selected regions of chapters 042, 037 and 038 using their matching proxies. Both require the corresponding originals. Chapter numbers alone are insufficient.
-
-The preset launchers use `FOLLOW360_MEDIA`, then the default Movies folder if the variable is unset. If no front lenses are present, a folder picker opens. Outputs go into an adjacent Exports folder. For your own footage, use reviewed tracking or the reference-face workflow.
-
 ## Privacy and limitations
 
 - Use footage and reference photos you have permission to process. Check identities and obtain appropriate permission before sharing an edit. Avoid posting footage or private paths in public issues.
 - Frame processing runs locally without language-model calls. MCP exposes filenames, local paths, the guide and result metadata. Any assistant you use may process prompts, tool responses or images you explicitly share under its own settings.
 - Fisheye geometry and gyro timing are approximate. The gyro implementation was calibrated on one X3 recording. Other firmware, frame rates and camera models may behave differently. Snow, blur and stitching errors can hide detail. Check the horizon, seams and cut boundaries.
-- Face matching can miss or confuse riders. A clothing cue alone is insufficient. The program cannot restore details lost at long distances.
+- Face matching can miss or confuse similar faces. Review uncertain matches. The program cannot restore details lost at long distances.
 
 ## Development and credits
 
 Run `.venv/bin/python test_follow360.py` for synthetic offline tests. See [release notes](CHANGELOG.md) for what has been tested on real footage. Use `python3 share.py` for an allowlisted source ZIP or `git archive` for the committed tree. Keep local configurations, media and downloaded models out of commits.
 
-Built with Python, PyAV, NumPy, OpenCV and the MCP Python SDK. Setup downloads [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from OpenCV Zoo.
+Built with Python, PyAV, NumPy, OpenCV and the MCP Python SDK. The optional face matcher downloads [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from OpenCV Zoo.
 
 ## License
 

@@ -1,7 +1,5 @@
-# Working on Follow360
+# Follow360
 
-For snowboard tracking, read the [Follow360 tracking skill](.agents/skills/follow360-tracking/SKILL.md) before choosing a tracker. With MCP, call `tracking_guide` for the same instructions. The guide contains the rider cues, the approved 049 workflow, and the procedure for new recordings.
+Read the [tracking skill](.agents/skills/follow360-tracking/SKILL.md) for editing requests. Start with the subject the user specifies. A person, animal, vehicle or other object can be selected. If the user asks for their saved subject, consult the optional, untracked `subject.local.md` in the project root. When the subject is unclear, request a selection or a distinguishing cue.
 
-Use local code for tracking. Preserve source footage and prior exports. The preferred edit follows the rider in white pants with green horizontal stripes, even at a distance, with gyro stabilization, portrait framing and camera audio. Use balanced framing by default. Leave space for the terrain and board, especially at a distance. The hood and jacket can change. The saved 049 camera path is specific to one recording.
-
-For code changes, keep the skill and MCP tools in sync. Run `.venv/bin/python test_follow360.py` after setup. Use `python3 share.py` to package only the source, guides, tests and saved path. Keep user media, private configuration, models and environments out of the ZIP.
+Run video processing locally. Preserve media and existing exports. Keep local subject profiles, photos, models, paths and camera-specific presets out of commits and packages. Run `.venv/bin/python test_follow360.py` after changes. Keep the Mac picker, CLI, MCP, skill and `share.py` in sync.

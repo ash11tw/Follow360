@@ -16,6 +16,68 @@ from follow360.source import Source
 
 
 class Tests(unittest.TestCase):
+    def test_follow_selected_object(self):
+        from follow360.subject import attitudes, export_subject, track
+
+        with tempfile.TemporaryDirectory() as tmp:
+            movie = Path(tmp) / "input.mp4"
+            output = Path(tmp) / "subject.mp4"
+            # A patterned object traverses the longitude seam and disappears.
+            rng = np.random.default_rng(4)
+            pattern = cv2.resize(
+                rng.integers(10, 240, (10, 12, 3), dtype=np.uint8),
+                (60, 50),
+                interpolation=cv2.INTER_NEAREST,
+            )
+            with av.open(str(movie), "w") as out:
+                stream = out.add_stream("libx264", rate=20)
+                stream.width, stream.height, stream.pix_fmt = 800, 400, "yuv420p"
+                for i in range(23):
+                    frame = np.full((400, 800, 3), 40, np.uint8)
+                    if i < 16:
+                        frame[175:225, (np.arange(60) + 705 + 7 * i) % 800] = pattern
+                    frame[100:145, 300:360] = pattern[:45]
+                    out.mux(
+                        stream.encode(av.VideoFrame.from_ndarray(frame, format="bgr24"))
+                    )
+                out.mux(stream.encode())
+            src = Source(movie)
+            box = [705 / 800, 175 / 400, 60 / 800, 50 / 400]
+            ranges, lost = track(
+                src, box, 0, None, "portrait", attitudes(src, False), lambda *_: None
+            )
+            self.assertTrue(lost)
+            a, b, poses = ranges[0]
+            self.assertEqual((a, b), (0, 16))
+            self.assertLess(poses[:, 8].max(), -0.82)
+            self.assertGreater(poses[0, 6], 0)
+            self.assertLess(poses[-1, 6], 0)
+            with patch.dict(SIZES, portrait=(108, 192)):
+                result = export_subject(
+                    src, output, box, end=0.65, progress=lambda *_: None
+                )
+                self.assertFalse(result["stopped_early"])
+                self.assertAlmostEqual(result["tracked_until"], 0.65)
+                with av.open(str(output)) as clip:
+                    self.assertEqual(clip.streams.video[0].frames, 13)
+                with self.assertRaises(ValueError):
+                    export_subject(src, output, box)
+
+    def test_subject_box(self):
+        from follow360.subject import selection_pixels
+
+        self.assertEqual(selection_pixels([0.25, 0.5, 0.1, 0.2]), (400, 400, 160, 160))
+        for bad in (
+            [0, 0, 0.01],
+            [0, 0, 0.001, 0.2],
+            [0, 0, 0.9, 0.5],
+            [0.9, 0, 0.4, 0.1],
+            [-0.1, 0.1, 0.2, 0.2],
+            [0, 0, float("nan"), 0.1],
+        ):
+            with self.assertRaises(ValueError):
+                selection_pixels(bad)
+
     def test_balanced_framing(self):
         from follow360.export import framed_fov
 

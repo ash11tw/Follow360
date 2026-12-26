@@ -1,34 +1,32 @@
 ---
 name: follow360-tracking
-description: Use Follow360 to find the Pikachu or yellow-hood snowboarder, review distant passes, stabilize and export Insta360 X3 footage, or recreate the saved 049 edit. Use when asked to track this rider, work on a new recording or repeat the preferred snowboard edit.
+description: Track a user-selected person, pet, vehicle or other visible subject in Insta360 X3 or stitched 360 video with Follow360. Use for selection, reference faces, reviewed keyframes, reframing, stabilization and export.
 ---
 
-# Follow360 rider tracking
+# Follow360 subject tracking
 
-Follow the current request first. These defaults describe the example snowboarder. For another rider, replace these cues with the ones the user supplies. Use a different subject when asked. No prior chat is required.
+## Confirm the target
 
-## Recognize the rider
+Use the subject and time range specified by the user. Ask for a point, box, short description or distinguishing cue if there are several possible matches. Avoid assumptions about appearance, activity or clothing. Only use a local subject profile when explicitly requested. In MCP, `tracking_guide(use_local_profile=true)` shares this file with the requesting client. A project-aware assistant can read `subject.local.md` locally.
 
-- The strongest cue is **white pants with green horizontal stripes**. In clear frames, check the position and spacing of the bands. A yellow Pikachu hood with black-tipped ears is helpful when visible. The rider also wears a gray helmet and goggles. Jackets change, including tan and dark teal. A red board base is a supporting clue.
-- A yellow hood or jacket alone is insufficient. Watch for another yellow-and-black jacket, a bright full suit and the camera rider in a blue pattern. Confirm with another cue or uninterrupted movement from a clear view.
-- Follow the same path forward and backward into distant views, across both lenses and around the panorama seam. Check before and after crossings. Keep credible tiny passes. Split when continuity breaks, flag uncertain intervals and avoid switching to somebody else.
+Use `list_recordings` for paired X3 recordings sorted by camera timestamp or `list_media` for other sources. Keep 00 and 10 originals together. Never edit the source. Prefer local analysis and a few visual checks at ambiguous moments. Avoid sending an entire recording to an AI service.
 
-## Choose the source and method
+## Choose the workflow
 
-1. Use `list_recordings` for matched X3 pairs, newest camera timestamp first. Select the requested recording, or the newest complete pair when asked for the latest. Check `list_media` for missing mates. Keep 00 and 10 originals together. The matching 11 LRV is optional for scouting. Never edit the originals.
-2. To reproduce the preferred 12-shot, approximately 118-second edit of **the original 049 pair**, call `extended_049(output="Tracked-049-v2.mp4")` with a fresh name. This saved path only fits that recording. The older `yellow_hood_reel` is a five-shot highlight from 042, 037 and 038. Use it only when requested.
-3. For another recording, follow the review process below. The separate `start_export` face matcher needs a clear reference photo and visible face. Avoid using it for the masked rider. For a requested face edit on a compatible X3, choose stabilize=true, distant=true and fast=false.
+- **Any visible subject.** Start where the target is distinct. Use `subject_preview(video,start,stabilize)` and select a textured, stable area within one subject. Avoid surrounding objects and background. Divide left and width by preview width, top and height by preview height. Pass those four fractions as `box=[left,top,width,height]` to `start_subject_export`. Keep the same start and stabilization settings. Set an exclusive end time if needed. The tracker searches forward, including across the 360° seam. A weak match can cause drift or an early stop. Check `stopped_early` and `tracked_until`. For another pass, select a new starting frame.
+- **Recognizable face.** Use `start_export` with a clear single-face photo and permission to process it. Choose distant search for small visible faces. Fast mode uses an optional matching 11 LRV proxy. A covered face may require box selection.
+- **Hard cases.** On paired 29.97 fps X3 footage with valid motion data, use `review_strip` for a sequence of level panoramas and `review_frame` for original-resolution checks. Look on both sides of occlusions and crossings. Verify the same subject and trajectory. Split shots at uncertain gaps. Never assume a match from color alone.
 
-## Review and render a new recording
+## Reviewed camera paths
 
-Keep frame processing local with Python, PyAV and OpenCV. Avoid sending a video or a stream of frames to a language model. Use visual judgment on a few difficult examples when needed. The MCP tools return paths and metadata. A client needs local file access to inspect images. If it cannot see them, ask for the relevant reviewed positions or selected stills before labeling a rider.
+On a level panorama, yaw = 360 × (x / width − 0.5) and pitch = 180 × (0.5 − y / (height − 1)). For a strip use the coordinates within a single row. The raw stitch preview uses a different coordinate system.
 
-- Use `review_strip(video, start, interval, count)` to save a local sheet of level panoramas, one row per timestamp. Start with sparse samples across the **whole** recording. Use shorter intervals around possible matches and gaps. A coarse scan can miss brief appearances. In local code use `camera_proxy(source).images(step=6)` for roughly five samples per second when available. Compare motion and color across adjacent views. Check both original lenses before ruling out tiny figures.
-- Use `review_frame(video, seconds)` for a level panorama from the originals. For pixel (x, y) on that panorama, yaw = 360 × (x / width − 0.5), pitch = 180 × (0.5 − y / (height − 1)). To check a candidate, pass yaw, pitch and fov to the same tool for a portrait crop. The ordinary `stitch_preview` is in a different coordinate system.
-- Make one ordered list of keyframes per continuous shot. Each keyframe is **[source seconds, yaw degrees, pitch degrees, horizontal field of view degrees]**. Center on the torso with room for the board. Use **balanced framing** by default. Leave enough terrain to see where the rider is going. Avoid enlarging a distant rider until the picture looks soft. Let the rider become smaller with distance. Use framing="original" for precise angle checks or to repeat the earlier tighter edit. A balanced review crop reports the adjusted horizontal_fov. Keep the requested angle in the keyframes to avoid applying the adjustment twice. Add points around turns, crossings and scale changes. Keep shots chronological, with at least two distinct frames each. Endpoints are inclusive.
-- Call `start_reviewed_export(video, output, shots, mode="portrait")` with a new MP4 name. Example structure for the first second of 049 only, `[[[0,-76.5,-26.5,42],[0.5,-82.75,-20.5,36],[1,-84.5,-16.75,30]]]`. Always measure new angles for new footage. The program interpolates and smooths framing and zoom for every frame, compensates camera motion and levels the horizon. It needs paired 29.97 fps X3 footage with valid motion metadata. It cannot identify the rider by itself.
-- Without MCP, run Python from the Follow360 folder. Use `Source(path_to_00)` from `follow360.source` and `review_frame`, `review_strip`, `export_reviewed` from `follow360.review`. For 049 use `follow360.recording049.recreate(media_folder, new_mp4_path, print)`. See README.md for setup and examples.
+Supply `start_reviewed_export` with one list per shot. Each row is [source seconds, yaw degrees, pitch degrees, horizontal field of view degrees]. Use two or more distinct frames per shot in increasing time order. Endpoints are inclusive. Add keyframes near turns, scale changes or seam crossings. Use the requested field of view when writing keyframes, since Balanced adjusts it once during rendering.
 
-## Finish
+## Export and verify
 
-Prefer a stabilized, smooth **9:16, 1080 × 1920** MP4 with original camera sound and no added music. Keep all confirmed riding, trimming absences. Use 16:9 or short highlights when requested. Keep MCP connected and poll `export_status` until done, failed or cancelled. Compare clip count, duration, dimensions and audio with the plan. Check starts, middles, ends, seams and distant sections for drift, wrong riders, sudden zooms or tilted horizons. Report any remaining uncertainties. Give a clickable file path and offer to reveal the video in Finder.
+Choose the requested aspect ratio. Default to a balanced portrait edit with original camera sound. Keep room around the subject and avoid over-enlarging distant targets. Use original framing when exact angles matter. Enable stabilization on supported X3 pairs. Stitched 2:1 panoramas use their existing orientation.
+
+Choose a new MP4 filename. Keep the MCP session running and poll `export_status`. The server returns paths and metadata. Inspect the local video near the beginning, middle, end and any crossings. Verify dimensions, duration, sound and tracking. State any uncertainty or early stop and give the user a clickable file link.
+
+For the Mac picker, CLI and Python equivalents, see README.md.
