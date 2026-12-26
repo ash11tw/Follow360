@@ -1,0 +1,23 @@
+# Follow360 release notes
+
+## v0.1.0 — Experimental Mac preview
+
+Follow360 turns a 360° recording into a portrait or landscape video centered on a person. The initial release focuses on Insta360 X3 snowboarding footage.
+
+### Included
+
+- Local reference-face search, optional proxy scanning and high-resolution distant search.
+- Gyro-level review panoramas, portrait checks and smooth camera paths from reviewed keyframes. Separate shots keep their own framing.
+- H.264 export with synchronized camera sound and controls for monitoring or cancelling MCP jobs.
+- A reusable tracking guide for AI assistants, an MCP prompt and a Markdown resource. The guide describes how to follow a rider through clothing changes, occlusions and distant passes.
+- Two examples of recording-specific edits. Their source videos and reference photos are excluded.
+
+### Verification and limitations
+
+Six offline regression tests cover camera paths, seam crossing, gyro correction, recording order, pairing, export and audio behavior. A fresh MCP session discovered the workflow, listed 12 real X3 pairs and rendered a 31-frame portrait sample with decodable stereo audio. The saved 049 edit contains 3,534 frames in 12 shots.
+
+The Finder dialogs have not been tested end to end. Gyro review currently requires paired 29.97 fps X3 footage with motion metadata. Other cameras and firmware are unverified. A helmet or a distant subject may prevent face matching. New masked-rider edits need reviewed positions.
+
+### Installation
+
+See the [quick start](README.md#quick-start-on-a-mac). Setup requires network access for Python packages and model weights. Rendering can run offline after setup.

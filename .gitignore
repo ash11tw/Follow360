@@ -1,0 +1,37 @@
+# Mac, Python and local tools
+.DS_Store
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+.vscode/
+.idea/
+# Private configuration and local assets
+.env
+.env.*
+*.pem
+*.key
+mcp*.json
+.mcp*.json
+*.local.json
+*.onnx
+models/
+[Mm]edia/
+[Ee]xports/
+*.zip
+*.[mM][pP]4
+*.[mM][oO][vV]
+*.[iI][nN][sS][vV]
+*.[lL][rR][vV]
+*.[iI][nN][sS][pP]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[hH][eE][iI][cC]
+*.wav
+*.m4a
+*.npz
+!follow360/track049.npz

@@ -1,0 +1,152 @@
+"""Local regression tests. No camera, models, or network needed."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import av
+import cv2
+import numpy as np
+
+from follow360.export import SIZES, export, timeline
+from follow360.projection import Lens, View, basis
+from follow360.source import Source
+
+
+class Tests(unittest.TestCase):
+    def test_reviewed_path(self):
+        from follow360.review import camera_ranges
+
+        source = SimpleNamespace(frames=60, fps=30)
+        rotations = np.tile(np.eye(3), (60, 1, 1))
+        shot = [[0, 179, 0, 30], [1, -179, 0, 40]]
+        second = [[1.1, 0, 0, 60], [1.8, 0, 0, 60]]
+        ranges = camera_ranges(source, [shot, second], rotations)
+        self.assertEqual([(a, b) for a, b, _ in ranges], [(0, 31), (33, 55)])
+        self.assertLess(ranges[0][2][15, 8], -0.999)
+        self.assertAlmostEqual(ranges[0][2][15, 9], 35)
+        self.assertAlmostEqual(ranges[1][2][0, 8], 1)
+        for invalid in (
+            [],
+            [shot, shot],
+            [[shot[0]]],
+            [[shot[0], [2, 0, 0, 30]]],
+            [[shot[0], [0.01, 0, 0, 20]]],
+            [[shot[0], [1, 0, 0, 0]]],
+        ):
+            with self.assertRaises(ValueError):
+                camera_ranges(source, invalid, rotations)
+
+    def test_camera_order(self):
+        from follow360.review import recordings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for date in ["20260202", "20240101", "20270303"]:
+                for lens in ["00", "10"]:
+                    if date == "20270303" and lens == "10":
+                        continue
+                    (root / f"VID_{date}_150000_{lens}_001.insv").touch()
+            items = recordings(root)
+            self.assertEqual(
+                [v["camera_time"] for v in items],
+                ["20260202_150000", "20240101_150000"],
+            )
+
+    def test_wrap_and_cut(self):
+        hits = [
+            (n, basis(np.deg2rad(angle), 0)[2], 0.9, 0.02)
+            for n, angle in [(0, 179), (2, -179), (10, 90)]
+        ]
+        ranges = list(timeline(hits, 2, 10, 12, 0.4))
+        self.assertEqual(len(ranges), 2)
+        self.assertLess(ranges[0][2][1, 2], -0.99)
+        self.assertAlmostEqual(ranges[0][2][1, 3], 2)
+
+    def test_gyro_removes_camera_motion(self):
+        from follow360.stabilize import smooth_camera
+
+        angles = np.linspace(-1, 1, 31)
+        attitude = np.stack([basis(yaw, 0.1 * np.sin(yaw * 10)) for yaw in angles])
+        forward = np.array([0.0, 0.0, 1.0])
+        hits = [(k, attitude[k].T @ forward, 0.9, 0.1) for k in range(0, 31, 5)]
+        _, _, curve = next(timeline(hits, 5, 30, 31, 0.2, attitude=attitude))
+        stabilized = smooth_camera(curve, attitude, "portrait")
+        world = stabilized[:, :9].reshape(-1, 3, 3) @ attitude.transpose(0, 2, 1)
+        np.testing.assert_allclose(
+            world, np.broadcast_to(world[0], world.shape), atol=1e-5
+        )
+
+    def test_seam(self):
+        images = [np.full((200, 200, 3), value, np.uint8) for value in (20, 220)]
+        v = View(images, Lens(), np.pi / 2, 0, 101, 101, 90)
+        stripe = v.draw(images).image[50, :, 0]
+        self.assertEqual(tuple(stripe[[0, 50, 100]]), (20, 120, 220))
+
+    def test_media(self):
+        with tempfile.TemporaryDirectory() as folder:
+            front = Path(folder) / "VID_t_00_001.insv"
+            back = Path(folder) / "VID_t_10_001.insv"
+            for path in [front, back]:
+                with av.open(str(path), "w", format="mp4") as out:
+                    v = out.add_stream("libx264", rate=4)
+                    v.width = v.height = 128
+                    if path == front:
+                        a = out.add_stream("aac", rate=48000)
+                        a.layout = "stereo"
+                    for n in range(12):
+                        img = np.full((128, 128, 3), 50 + n * 10, np.uint8)
+                        out.mux(
+                            v.encode(av.VideoFrame.from_ndarray(img, format="bgr24"))
+                        )
+                        if path == front:
+                            tone = np.sin(
+                                2
+                                * np.pi
+                                * (300 + 100 * (n // 4))
+                                * np.arange(12000)
+                                / 48000
+                            )
+                            block = av.AudioFrame.from_ndarray(
+                                np.array([tone, tone], np.float32),
+                                format="fltp",
+                                layout="stereo",
+                            )
+                            block.sample_rate = 48000
+                            out.mux(a.encode(block))
+                    out.mux(v.encode())
+                    if path == front:
+                        out.mux(a.encode())
+            self.assertEqual(Source(back).audio, front.resolve())
+            dest = Path(folder) / "cut.mp4"
+            with (
+                patch("follow360.export.Matcher") as fake,
+                patch.dict(SIZES, portrait=(90, 160)),
+            ):
+                hit = (np.array([0.0, 0.0, 1.0]), 0.9, 0.1)
+                fake.return_value.best.side_effect = [hit] * 4 + [None] * 5 + [hit] * 4
+                result = export(front, "unused", dest, Lens(), scans=4, gap=0)
+                self.assertEqual(result["cuts_seconds"], [[0, 1], [2, 3]])
+                with av.open(str(dest)) as c:
+                    self.assertEqual(c.streams.video[0].frames, 8)
+                    samples = np.concatenate(
+                        [f.to_ndarray()[0] for f in c.decode(audio=0)]
+                    )
+                    for i, expected in enumerate([300, 500]):
+                        actual = np.abs(
+                            np.fft.rfft(samples[i * 48000 : (i + 1) * 48000])
+                        ).argmax()
+                        self.assertEqual(actual, expected)
+                fake.return_value.best.side_effect = None
+                fake.return_value.best.return_value = None
+                empty = Path(folder) / "empty.mp4"
+                with self.assertRaisesRegex(ValueError, "No matches"):
+                    export(back, "unused", empty, Lens(), scans=2)
+                self.assertFalse(empty.exists())
+
+
+if __name__ == "__main__":
+    cv2.setNumThreads(2)
+    unittest.main()

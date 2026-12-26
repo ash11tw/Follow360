@@ -1,0 +1,29 @@
+#!/bin/bash
+set -e
+cd "$(dirname "$0")"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v python3.12 >/dev/null; then
+  echo "Install Python 3.12 from python.org or run brew install python@3.12, then retry."
+  exit 1
+fi
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install --only-binary=:all: -r requirements.txt
+.venv/bin/python - <<'PY'
+import json
+from pathlib import Path
+import av
+from follow360.faces import weights
+from follow360.server import serve
+av.Codec("libx264", "w")
+for key in ("yunet","sface"):
+    print("Checking",key)
+    weights(key)
+folder = Path.home() / "Movies/Follow360"
+folder.mkdir(exist_ok=True,parents=True)
+app = Path.cwd()
+config = {"mcpServers":{"follow360":{"command":str(app/".venv/bin/python"),
+    "args":[str(app/"mcp_start.py"),str(folder)]}}}
+(app/"mcp-config.json").write_text(json.dumps(config,indent=2))
+print("Ready. Open Follow360.command or configure your local MCP client with",app/"mcp-config.json")
+PY

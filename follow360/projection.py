@@ -1,0 +1,155 @@
+"""Inverse projection from a virtual camera to the two fisheye sensors."""
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+
+@dataclass
+class Lens:
+    front_roll: float = 0
+    back_roll: float = 0
+    lens_fov: float = 200
+    radius: float = 1.0
+
+    def __post_init__(self):
+        if not (180 <= self.lens_fov <= 230 and 0.7 <= self.radius <= 1.05):
+            raise ValueError("Lens FOV must be 180–230 and radius 0.7–1.05")
+        if not all(-360 <= r <= 360 for r in (self.front_roll, self.back_roll)):
+            raise ValueError("Lens rotations must be within ±360 degrees")
+
+
+def basis(yaw, pitch):
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    return np.array(
+        [[cy, 0, -sy], [-sy * sp, cp, -cy * sp], [sy * cp, sp, cy * cp]], np.float32
+    )
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-8)
+
+
+def angles(v):
+    x, y, z = v
+    return np.arctan2(x, z), np.arctan2(y, np.hypot(x, z))
+
+
+class View:
+    def __init__(self, images, lens, yaw, pitch, width, height, fov, rotation=None):
+        self.rotation = basis(yaw, pitch) if rotation is None else rotation
+        self.w, self.h = width, height
+        self.f = width / (2 * np.tan(np.deg2rad(fov / 2)))
+        # Interpolate smooth lens coordinates on a coarse grid during HD rendering.
+        scale = (
+            4
+            if max(width, height) >= 1280
+            and width % 4 == 0
+            and height % 4 == 0
+            and len(images) == 2
+            else 1
+        )
+        x, y = np.meshgrid(
+            np.arange(width // scale, dtype=np.float32),
+            np.arange(height // scale, dtype=np.float32),
+        )
+        rays = self.direction((x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5)
+        self.maps = projection(images, lens, rays, width, height)
+
+    def direction(self, x, y):
+        a = (x + 0.5 - self.w / 2) / self.f
+        b = (self.h / 2 - y - 0.5) / self.f
+        return unit(
+            np.stack((a, b, np.ones_like(a)), axis=-1).astype(np.float32)
+            @ self.rotation
+        )
+
+    def draw(self, images):
+        # Do not retain every search image for the full scan.
+        from types import SimpleNamespace
+
+        return SimpleNamespace(image=draw(images, self.maps), direction=self.direction)
+
+
+def projection(images, lens, rays, width, height):
+    x, y, z = cv2.split(rays)
+    h, w = images[0].shape[:2]
+    if len(images) == 1:
+        u = w * (0.5 + np.arctan2(x, z) / (2 * np.pi)) - 0.5
+        v = h * (0.5 - np.arcsin(np.clip(y, -1, 1)) / np.pi) - 0.5
+        return [(u, v.clip(0, h - 1))], None
+
+    def full(a):
+        if a.shape != (height, width):
+            a = cv2.resize(a, (width, height))
+        return a.astype(np.float32, copy=False)
+
+    # Each lens looks along its own +Z. Blend across a narrow equatorial overlap.
+    theta = np.arccos(np.clip(z, -1, 1))
+    band = np.deg2rad(min(4, (lens.lens_fov - 180) / 2))
+    weight = full(np.clip(0.5 + (np.pi / 2 - theta) / max(2 * band, 1e-7), 0, 1))
+    norm = (
+        (min(w, h) - 1)
+        * lens.radius
+        / (np.deg2rad(lens.lens_fov) * np.maximum(np.hypot(x, y), 1e-7))
+    )
+    maps = []
+    for side, roll in enumerate((lens.front_roll, lens.back_roll)):
+        if (side == 0 and weight.max() == 0) or (side == 1 and weight.min() == 1):
+            maps.append(None)
+            continue
+        r = (np.pi - theta if side else theta) * norm
+        dx, dy = (-x if side else x) * r, -y * r
+        c, s = np.cos(np.deg2rad(roll)), np.sin(np.deg2rad(roll))
+        maps.append(
+            (full((w - 1) / 2 + c * dx - s * dy), full((h - 1) / 2 + s * dx + c * dy))
+        )
+    return maps, weight
+
+
+def draw(images, mapping):
+    maps, weight = mapping
+    layers = [
+        cv2.remap(
+            img,
+            *m,
+            cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_WRAP if weight is None else cv2.BORDER_CONSTANT,
+        )
+        for img, m in zip(images, maps)
+        if m is not None
+    ]
+    if len(layers) == 1:
+        return layers[0]
+    return cv2.blendLinear(*layers, weight, 1 - weight)
+
+
+def preview(images, lens, width=1600, rotation=None):
+    yaw, pitch = np.meshgrid(
+        np.linspace(-np.pi, np.pi, width, endpoint=False, dtype=np.float32),
+        np.linspace(np.pi / 2, -np.pi / 2, width // 2, dtype=np.float32),
+    )
+    rays = cv2.merge(
+        (np.sin(yaw) * np.cos(pitch), np.sin(pitch), np.cos(yaw) * np.cos(pitch))
+    )
+    if rotation is not None:
+        rays = rays @ np.asarray(rotation, dtype=np.float32)
+    return draw(images, projection(images, lens, rays, width, width // 2))
+
+
+def search_views(images, lens, distant=False):
+    # Overlap neighboring views so a face can cross the longitude wrap.
+    if distant:
+        # ~18 pixels/degree at the center, compared with ~14 in the X3 5.7K original.
+        positions = [(i, j) for j in (0, -40, 40) for i in range(0, 360, 40)]
+        positions += [(i, j) for j in (-76, 76) for i in (0, 120, 240)]
+        return [
+            View(images, lens, np.deg2rad(a), np.deg2rad(b), 896, 896, 48)
+            for a, b in positions
+        ]
+    return [
+        View(images, lens, np.deg2rad(a), np.deg2rad(b), 640, 640, 104)
+        for a, b in [(i, 0) for i in range(0, 360, 60)] + [(0, 90), (0, -90)]
+    ]
