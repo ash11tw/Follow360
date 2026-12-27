@@ -1,5 +1,9 @@
 # Follow360 release notes
 
+## Unreleased
+
+- Reduce changes in apparent scale on moving X3 footage with a smooth center-to-edge lens profile. Use the same mapping on both lenses during selection, tracking and export. Keep gyro timing, seam matching, color correction and the selected framing mode. Already stitched panoramas and explicit custom lens settings keep their previous projection.
+
 ## v0.3.0 — Smoother turns and X3 stitching
 
 - Detect fast pans in Balanced exports and ease yaw, tilt and zoom within each shot. Limit views that look past straight up or down while keeping the original aim near the center. Works in portrait and landscape for any selected subject, reference face or reviewed camera path. Choose Original to skip this adjustment.

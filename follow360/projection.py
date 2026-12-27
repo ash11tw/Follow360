@@ -81,7 +81,9 @@ class View:
 
         seam = getattr(images, "seam", None)
         motion = getattr(images, "row_motion", None)
-        if self.rays is not None and (self.seam is not seam or self.motion is not motion):
+        if self.rays is not None and (
+            self.seam is not seam or self.motion is not motion
+        ):
             self.maps = projection(images, self.lens, self.rays, self.w, self.h)
             self.seam = seam
             self.motion = motion
@@ -120,6 +122,42 @@ def readout_rays(rays, motion):
     return unit(result)
 
 
+def _x3_radius_table():
+    """Invert the measured angle response once, in radians.
+
+    A constant pixels-per-degree model changes apparent scale when the
+    same feature sweeps past the rim. Sines of even multiples of the
+    angle vanish at both optical axes and at the join. The input to the
+    sine series is the sensor radius in angular units. Invert it by
+    fixed-point iteration, then interpolate the offset during projection.
+    Coefficients are for the nominal X3 pair, independent of view or subject.
+    """
+    coefficients = np.array(
+        [-0.020, -0.0093, 0.0032, -0.00195, 0.0012, -0.00073, 0.00041]
+    )
+    angle = np.linspace(0, np.pi, 8193)
+    radius = angle
+    harmonics = 2 * np.arange(1, len(coefficients) + 1)
+    for _ in range(6):
+        radius = angle + np.sin(radius[:, None] * harmonics) @ coefficients
+    return (radius - angle).astype(np.float32)
+
+
+_X3_DELTA = _x3_radius_table()
+
+
+def x3_sensor_angle(theta):
+    """Map a world ray angle to the mirrored pair's radial coordinate."""
+    pos = theta * ((len(_X3_DELTA) - 1) / np.pi)
+    lower = np.minimum(pos.astype(np.int32), len(_X3_DELTA) - 2)
+    delta = _X3_DELTA[lower]
+    return (
+        theta
+        + delta
+        + (_X3_DELTA[lower + 1] - delta) * (pos - lower.astype(np.float32))
+    )
+
+
 def projection(images, lens, rays, width, height):
     if len(images) == 2 and lens == Lens():
         rays = readout_rays(rays, getattr(images, "row_motion", None))
@@ -137,8 +175,15 @@ def projection(images, lens, rays, width, height):
 
     # Each lens looks along its own +Z. Blend across a narrow equatorial overlap.
     theta = np.arccos(np.clip(z, -1, 1))
+    if lens == Lens():
+        theta = x3_sensor_angle(theta)
     table = getattr(images, "seam", None)
-    nearest = np.min(np.abs(z)) if table is not None and lens == Lens() else 1
+    # The alignment and color tables are indexed in sensor coordinates.
+    nearest = (
+        np.sin(np.min(np.abs(theta - np.pi / 2)))
+        if table is not None and lens == Lens()
+        else 1
+    )
     aligned = nearest < EDGE_Z
     maps = LensMaps()
     if aligned:

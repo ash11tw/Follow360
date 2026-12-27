@@ -447,6 +447,49 @@ class Tests(unittest.TestCase):
             raw.draw(list(first)).image, custom.draw(first).image
         )
 
+    def test_x3_radial_scale(self):
+        from follow360.projection import x3_sensor_angle
+
+        rays = np.linspace(0, np.pi, 2049, dtype=np.float32)
+        mapped = x3_sensor_angle(rays)
+        # Both lens axes and the center of the join must remain fixed.
+        np.testing.assert_allclose(mapped[::1024], rays[::1024], atol=1e-6)
+        np.testing.assert_allclose(mapped + mapped[::-1], np.pi, atol=1e-6)
+        scale = np.diff(mapped) / np.diff(rays)
+        self.assertGreater(scale.min(), 0.9)
+        self.assertLess(scale.max(), 1.1)
+        self.assertLess(abs(mapped - rays).max(), np.radians(1.5))
+        # No sudden change of magnification when a feature moves from
+        # the edge of one lens to the edge of the opposite lens.
+        self.assertLess(abs(np.diff(scale)).max(), 0.005)
+        # The inverse map samples fewer sensor pixels per degree near
+        # the rim. Using the forward profile here increases the ripple.
+        self.assertLess(scale[1024], 0.97)
+        self.assertAlmostEqual(float(mapped[1024]), np.pi / 2, places=6)
+
+    def test_x3_projection_uses_same_profile_on_both_sides(self):
+        from follow360.projection import projection, x3_sensor_angle
+
+        image = np.zeros((721, 721, 3), dtype=np.uint8)
+        angles = np.radians(np.array([[12, 42, 74, 86]], dtype=np.float32))
+        x, z = np.sin(angles), np.cos(angles)
+        for side, sign in enumerate((1, -1)):
+            rays = np.stack((sign * x, np.zeros_like(x), sign * z), -1)
+            for lens in (Lens(), Lens(lens_fov=200), Lens(radius=0.93)):
+                maps, _ = projection([image, image], lens, rays, 4, 1)
+                u, v = maps[side]
+                expected = x3_sensor_angle(angles) if lens == Lens() else angles
+                radius = 720 * lens.radius / np.radians(lens.lens_fov)
+                np.testing.assert_allclose(u, 360 + radius * expected, atol=0.001)
+                np.testing.assert_allclose(v, 360, atol=0.001)
+        # Ordinary equirectangular inputs already encode the viewing angle.
+        rays = np.stack((x, np.zeros_like(x), z), -1)
+        for lens in (Lens(), Lens(lens_fov=200)):
+            maps, _ = projection([image], lens, rays, 4, 1)
+            np.testing.assert_allclose(
+                maps[0][0], 360 + 721 * angles / (2 * np.pi), atol=0.001
+            )
+
     def test_sweep_reversal_preserves_overlap_and_limits_stretch(self):
         from follow360.stitch import LENS_FADE, SECTORS, R, aligned_rays
 
