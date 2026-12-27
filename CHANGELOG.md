@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduce stretching as the view crosses a lens boundary and turns back. Smooth consecutive alignment estimates, spread lens calibration over a wider angle and keep local depth adjustments near the join.
+
 - Match brightness and tint locally around the lens join. Reduce uneven shading on smooth surfaces while keeping the narrow blend for fine detail. Add automated checks for exposure, tint, wraparound, real scene gradients and clipping.
 
 - Align overlapping fisheye images and match their colors before tracking or framing. The preview, selection tracker, reference-face search and export use the same stitching method. Already-stitched panoramas pass through unchanged.

@@ -245,6 +245,76 @@ class Tests(unittest.TestCase):
             raw.draw(list(first)).image, custom.draw(first).image
         )
 
+    def test_sweep_reversal_preserves_overlap_and_limits_stretch(self):
+        from follow360.stitch import LENS_FADE, R, SECTORS, aligned_rays
+
+        # A view pans across both lenses and immediately returns. Include
+        # a local object offset on top of the common lens calibration.
+        ramp = np.arange(-LENS_FADE - 1, LENS_FADE + 2, dtype="f")
+        distance = np.concatenate([ramp, ramp[::-1]])[None, :]
+        theta = np.pi / 2 + distance * (np.pi / (2 * R))
+        table = np.tile(np.array([-18, 6, 1, -20, 6], "f"), (SECTORS, 1))
+        _, radial, angular, weight = aligned_rays(
+            np.ones_like(theta), np.zeros_like(theta), theta, table
+        )
+        offset = radial * (2 * R / np.pi)
+        np.testing.assert_allclose(offset[abs(distance) <= 10], -9, atol=1e-5)
+        np.testing.assert_allclose(angular[distance == 0] * R, 3, atol=1e-5)
+        np.testing.assert_allclose(weight[distance == 0], 0.5, atol=1e-5)
+        np.testing.assert_allclose(offset[abs(distance) >= LENS_FADE], 0, atol=1e-5)
+        np.testing.assert_allclose(offset, offset[:, ::-1])
+        # A narrow taper on the full offset used to stretch by over 19%.
+        self.assertLess(np.max(np.abs(np.diff(offset))), 0.06)
+
+    def test_stitch_damps_noise_and_follows_large_changes(self):
+        from follow360.stitch import SECTORS, smooth_matches, stabilize_offsets
+
+        quality = np.ones(SECTORS)
+        shifts = np.tile([-12.0, 5.0], (SECTORS, 1))
+        initial = smooth_matches(shifts, quality)
+        previous = initial.copy()
+        series = []
+        for i in range(20):
+            noisy = shifts + [(-1) ** i * 0.5, 0]
+            previous = smooth_matches(noisy, quality, previous)
+            series.append(previous[0, 0])
+        self.assertLess(np.std(series), 0.2)
+        # Sparse evidence should not reset the entire lens in one frame.
+        sparse = smooth_matches(shifts, quality * (np.arange(SECTORS) < 4), initial)
+        np.testing.assert_allclose(sparse[:, 3:5], shifts, atol=0.7)
+        # A fast local depth change needs an immediate response.
+        jumps = np.arange(27, dtype="f")[:, None]
+        result = stabilize_offsets(jumps, np.zeros_like(jumps))
+        self.assertLess(np.max(abs(result - jumps)), 0.73)
+        changed = smooth_matches(-shifts, quality, previous)
+        np.testing.assert_allclose(changed[:, :2], -shifts, atol=0.2)
+        np.testing.assert_allclose(initial[:, :2], shifts, atol=1e-5)
+
+    def test_stitch_history_is_local_to_continuous_decoding(self):
+        from unittest.mock import patch
+        from follow360.source import Source
+
+        first = self.shifted_pair()
+        second = self.shifted_pair(-9, 5)
+        blank = [np.zeros_like(im) for im in first]
+        source = Source.__new__(Source)
+        source.tracks = [0, 1]
+        source.layout = "pair"
+
+        def read(track, start, step, small):
+            sequence = [first, second, blank, second, first]
+            for i in range(start, len(sequence), step):
+                yield i, sequence[i][track]
+
+        with patch("follow360.source.read", read):
+            frames = [images for _, images in source.images()]
+            self.assertFalse(np.array_equal(frames[1].seam, second.seam))
+            self.assertIsNone(frames[2].seam)
+            np.testing.assert_array_equal(frames[3].seam, second.seam)
+            np.testing.assert_array_equal(next(source.images(start=1))[1].seam, second.seam)
+            sparse = list(source.images(step=3))
+            np.testing.assert_array_equal(sparse[1][1].seam, second.seam)
+
     def test_local_exposure_and_tint(self):
         """Changing lighting around the ring cannot be fixed by one global gain."""
         from follow360.stitch import HALF, ROWS, SECTORS, STEP, color_gains

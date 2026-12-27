@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .stitch import EDGE_Z, X3_FOV, aligned_rays, balance_field
+from .stitch import COLOR_EDGE_Z, EDGE_Z, X3_FOV, aligned_rays, balance_field
 
 
 @dataclass
@@ -109,11 +109,12 @@ def projection(images, lens, rays, width, height):
     # Each lens looks along its own +Z. Blend across a narrow equatorial overlap.
     theta = np.arccos(np.clip(z, -1, 1))
     table = getattr(images, "seam", None)
-    aligned = table is not None and lens == Lens() and np.min(np.abs(z)) < EDGE_Z
+    nearest = np.min(np.abs(z)) if table is not None and lens == Lens() else 1
+    aligned = nearest < EDGE_Z
     maps = LensMaps()
     if aligned:
         phi, radial, angular, weight = aligned_rays(x, y, theta, table)
-        if images.balance is not None:
+        if images.balance is not None and nearest < COLOR_EDGE_Z:
             maps.balance = balance_field(phi, theta, weight, images.balance)
         weight = full(weight)
     else:

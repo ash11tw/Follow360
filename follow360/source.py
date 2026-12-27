@@ -103,6 +103,9 @@ class Source:
 
     def images(self, step=1, small=False, start=0, stop=None):
         readers = [read(t, start, step, small) for t in self.tracks]
+        # Each decode range owns its history. A seek, sparse scan or
+        # textureless frame must not import an unrelated alignment.
+        previous = None
         try:
             for group in zip(*readers):
                 n = group[0][0]
@@ -116,7 +119,9 @@ class Source:
                     mid = im.shape[1] // 2
                     images = [im[:, :mid], im[:, mid:]]
                 if len(images) == 2:
-                    images = StitchedPair(images)
+                    images = StitchedPair(images, previous)
+                    if step == 1:
+                        previous = images.seam
                 yield n, images
         finally:
             for reader in readers:

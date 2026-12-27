@@ -18,11 +18,14 @@ R = ROWS / (2 * np.pi)
 HALF = 36
 MAX_X = 26
 MAX_Y = STEP // 2
-# Correct up to 84 strip pixels into each lens, then use the nominal geometry.
-FADE = 84
+# Spread the lens calibration over ~42 degrees. Keep depth-dependent
+# corrections close to the join so they cannot bend the whole image.
+LENS_FADE = 288
+LOCAL_FADE = 96
 COLOR_HALF = 18  # Stay within the common image area after registration.
 COLOR_FADE = 120
-EDGE_Z = np.sin(COLOR_FADE * np.pi / (2 * R))
+COLOR_EDGE_Z = np.sin(COLOR_FADE * np.pi / (2 * R))
+EDGE_Z = np.sin(max(COLOR_FADE, LENS_FADE) * np.pi / (2 * R))
 PHI = np.arange(SECTORS) * (2 * np.pi / SECTORS)
 BASIS = np.column_stack((np.ones(SECTORS), np.sin(PHI), np.cos(PHI)))
 
@@ -30,9 +33,9 @@ BASIS = np.column_stack((np.ones(SECTORS), np.sin(PHI), np.cos(PHI)))
 class StitchedPair(list):
     """Original pixels plus a per-frame stitch, also usable by cached views."""
 
-    def __init__(self, images):
+    def __init__(self, images, previous=None):
         super().__init__(images)
-        self.seam, self.gains, self.balance = alignment(images)
+        self.seam, self.gains, self.balance = alignment(images, previous)
 
 
 @lru_cache(maxsize=3)
@@ -52,7 +55,7 @@ def strip_maps(size):
     )
 
 
-def alignment(images):
+def alignment(images, previous=None):
     size = images[0].shape[0]
     if size < 384 or any(im.shape != (size, size, 3) for im in images):
         return None, None, None
@@ -85,7 +88,7 @@ def alignment(images):
         quality[i] = min(1, margin * 8) * min(1, 4 * (peak - 0.67))
     if not quality.any():
         return None, None, None
-    seam = smooth_matches(shifts, quality)
+    seam = smooth_matches(shifts, quality, previous)
     gains, balance = color_gains(strips, seam)
     return seam, gains, balance
 
@@ -184,7 +187,7 @@ def subpixel(left, peak, right):
     return 0.5 * (right - left) / max(2 * peak - left - right, 1e-6)
 
 
-def smooth_matches(shifts, quality):
+def smooth_matches(shifts, quality, previous=None):
     """Separate broad lens misalignment from local parallax around the ring."""
     trend = np.zeros_like(shifts)
     strength = 0.0
@@ -200,6 +203,12 @@ def smooth_matches(shifts, quality):
             weights = quality / np.maximum(1, error / 2)
             strength = min(1, np.sum(weights**2) / 18)
     trend *= strength
+    if previous is not None:
+        # A few features dropping out should not change the calibration of
+        # the entire lens. Forget a prior that disagrees with a new strong fit.
+        prior = previous[:, 3:5]
+        if strength < 0.5 or np.mean((trend - prior) ** 2) < 36:
+            trend = prior + (0.05 + 0.15 * strength) * (trend - prior)
     residual = shifts - trend
     confidence = quality**2
     if strength > 0.5:
@@ -212,12 +221,37 @@ def smooth_matches(shifts, quality):
     offset = trend + local[:, :2] / (support + 0.04)
     offset = np.clip(offset, [-MAX_X, -MAX_Y], [MAX_X, MAX_Y])
     confidence = np.clip(support * 4 + strength * 0.45, 0, 1)
-    return np.column_stack((offset, confidence)).astype("f")
+    offset = stabilize_offsets(offset, None if previous is None else previous[:, :2])
+    # The full displacement aligns the overlap. Only its low-frequency
+    # component should affect rays far inside either lens.
+    return np.column_stack((offset, confidence, trend)).astype("f")
 
 
 def smoothstep(x):
     t = np.clip(x, 0, 1)
     return t * t * (3 - 2 * t)
+
+
+def geometry_weights(distance):
+    """Taper calibration and parallax independently, preserving the overlap."""
+    r = np.abs(distance)
+    return (
+        smoothstep((LENS_FADE - r) / (LENS_FADE - 14)),
+        smoothstep((LOCAL_FADE - r) / (LOCAL_FADE - 14)),
+    )
+
+
+def stabilize_offsets(current, previous):
+    """Damp small match fluctuations without trailing a fast-moving object.
+
+    Both tables use strip pixels at fixed angles around the camera. The
+    history correction peaks at 0.72 pixels and decays for large changes.
+    """
+    if previous is None:
+        return current
+    delta = current - previous
+    error2 = np.sum(delta * delta, axis=1, keepdims=True)
+    return current - delta * (0.72 / (1 + error2 / 4))
 
 
 def aligned_rays(x, y, theta, table):
@@ -227,10 +261,11 @@ def aligned_rays(x, y, theta, table):
     base = np.floor(pos).astype(np.int32)
     frac = (pos - base).astype("f")
     p, q = table[base % SECTORS], table[(base + 1) % SECTORS]
-    dx, dy, confidence = cv2.split(p + (q - p) * frac[..., None])
+    dx, dy, confidence, tx, ty = cv2.split(p + (q - p) * frac[..., None])
     distance = (theta - np.pi / 2) * (2 * R / np.pi)
-    # Fade the geometric correction out before entering the lens interior.
-    fade = smoothstep((FADE - np.abs(distance)) / 70)
+    broad, local = geometry_weights(distance)
+    dx = tx * broad + (dx - tx) * local
+    dy = ty * broad + (dy - ty) * local
     width = 41 - 34 * confidence
     weight = smoothstep(0.5 - distance / width)
-    return phi, dx * fade * (np.pi / (4 * R)), dy * fade / (2 * R), weight
+    return phi, dx * (np.pi / (4 * R)), dy / (2 * R), weight
