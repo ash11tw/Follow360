@@ -96,6 +96,114 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             framed_fov(16, "portrait", "other")
 
+    @staticmethod
+    def quick_pass(fps=30):
+        t = np.linspace(-2, 2, 4 * fps + 1)
+        close = np.exp(-((t / 0.47) ** 2))
+        yaw = 175 + 90 * np.tanh(3 * t)
+        return np.column_stack(
+            (
+                np.radians((yaw + 180) % 360 - 180),
+                np.radians(-50 * close),
+                42 + 41 * close,
+            )
+        )
+
+    def test_balanced_turn_bounds_and_wrap(self):
+        from follow360.turns import ease_turns, framed_fov
+
+        camera = self.quick_pass()
+        keep = camera.copy()
+        result = ease_turns(camera, 30, "portrait", "balanced")
+        np.testing.assert_array_equal(camera, keep)
+        for sign in (1, -1):
+            turn = camera * [sign, sign, 1]
+            adjusted = ease_turns(turn, 30, "portrait", "balanced")
+            np.testing.assert_allclose(adjusted, result * [sign, sign, 1], atol=1e-6)
+            speed = np.diff(np.unwrap(adjusted[:, 0]))
+            self.assertLess(
+                abs(speed).max(), 0.85 * abs(np.diff(np.unwrap(turn[:, 0]))).max()
+            )
+            self.assertLess(
+                abs(np.diff(adjusted[:, 2])).max(), abs(np.diff(turn[:, 2])).max()
+            )
+            # The edge crossed the pole before easing. The intended aim
+            # must still project well inside the new frame on the close pass.
+            tangent = np.tan(
+                np.radians(framed_fov(adjusted[:, 2], "portrait", "balanced") / 2)
+            )
+            edge = abs(adjusted[:, 1]) + np.arctan(tangent * 16 / 9)
+            self.assertLess(edge.max(), np.pi / 2)
+            old = np.stack([basis(y, p)[2] for y, p, _ in turn])
+            pose = np.stack([basis(y, p) for y, p, _ in adjusted])
+            x, y, z = np.einsum("nij,nj->ni", pose, old).T
+            self.assertTrue(np.all(z > 0))
+            self.assertLess(abs(x / z / tangent).max(), 0.5)
+            self.assertLess(abs(y / z / tangent * 9 / 16).max(), 0.5)
+
+    def test_turn_speed_uses_seconds_and_output_aspect(self):
+        from follow360.turns import ease_turns
+
+        paths = []
+        for fps in (24, 30, 60):
+            p = self.quick_pass(fps)
+            q = ease_turns(p, fps, "portrait", "balanced")
+            paths.append(q[:: fps // 6])
+            landscape = ease_turns(p, fps, "landscape", "balanced")
+            self.assertLess(landscape[2 * fps, 1], q[2 * fps, 1])
+        for path in paths[1:]:
+            np.testing.assert_allclose(path[:, :2], paths[0][:, :2], atol=0.01)
+            np.testing.assert_allclose(path[:, 2], paths[0][:, 2], atol=0.3)
+
+    def test_original_slow_and_short_shots_are_unchanged(self):
+        from follow360.turns import ease_turns
+
+        p = self.quick_pass()
+        np.testing.assert_array_equal(ease_turns(p, 30, "portrait", "original"), p)
+        for n in (1, 2):
+            short = p[59 : 59 + n]
+            np.testing.assert_array_equal(
+                ease_turns(short, 30, "portrait", "balanced"), short
+            )
+        p[:, 0] = np.radians((np.linspace(170, 200, len(p)) + 180) % 360 - 180)
+        np.testing.assert_array_equal(ease_turns(p, 30, "portrait", "balanced"), p)
+
+    def test_turn_before_gyro_and_within_cut(self):
+        from follow360.review import camera_ranges
+
+        src = SimpleNamespace(frames=121, fps=30)
+        gyro = np.stack([basis(i / 6, np.sin(i / 7)) for i in range(src.frames)])
+        still = np.broadcast_to(np.eye(3), gyro.shape)
+        shots = [
+            [[0, 110, -45, 80], [0.6, 170, -45, 80], [1, -90, -45, 80]],
+            [[1.1, -20, -55, 80], [3, -20, -55, 80]],
+        ]
+        paths = camera_ranges(src, shots, gyro)
+        original = camera_ranges(src, shots, gyro, framing="original")
+        fixed = camera_ranges(src, shots, still)
+        self.assertFalse(np.allclose(paths[0][2], original[0][2]))
+        np.testing.assert_array_equal(paths[1][2], original[1][2])
+        for (a, b, track), (_, _, level) in zip(paths, fixed):
+            actual = track[:, :9].reshape(-1, 3, 3) @ gyro[a:b].transpose(0, 2, 1)
+            np.testing.assert_allclose(actual.reshape(-1, 9), level[:, :9], atol=1e-6)
+
+    def test_face_turn_with_and_without_stabilization(self):
+        from follow360.export import face_path
+        from follow360.stabilize import smooth_camera
+
+        p = self.quick_pass()
+        direction = np.stack([basis(y, t)[2] for y, t, _ in p])
+        curve = np.column_stack((direction, np.ones(len(p))))
+        identity = np.broadcast_to(np.eye(3), (len(p), 3, 3))
+
+        def paths(framing):
+            a = face_path(curve, 30, "portrait", framing)
+            b = smooth_camera(curve, identity, "portrait", 30, framing)
+            return a[:, 1], np.arcsin(b[:, 7])
+
+        for adjusted, original in zip(paths("balanced"), paths("original")):
+            self.assertGreater(adjusted.min(), original.min() + 0.1)
+
     def test_review_framing_matches_export(self):
         from follow360.export import framed_fov
         from follow360.review import review_frame
@@ -106,7 +214,9 @@ class Tests(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("follow360.review.stabilized_source", return_value=(source, [np.eye(3)])),
+            patch(
+                "follow360.review.stabilized_source", return_value=(source, [np.eye(3)])
+            ),
         ):
             for framing in ("balanced", "original"):
                 result = review_frame(
@@ -185,11 +295,16 @@ class Tests(unittest.TestCase):
         from follow360.projection import readout_rays, unit
         from follow360.stitch import X3_FOV
 
-        rays = unit(np.array([
-            [[0, .65, 1], [0, 0, 1], [0, -.65, 1]],
-            [[0, .65, -1], [0, 0, -1], [0, -.65, -1]],
-        ], dtype="f"))
-        omega = np.array([0, .012, 0], dtype="f")
+        rays = unit(
+            np.array(
+                [
+                    [[0, 0.65, 1], [0, 0, 1], [0, -0.65, 1]],
+                    [[0, 0.65, -1], [0, 0, -1], [0, -0.65, -1]],
+                ],
+                dtype="f",
+            )
+        )
+        omega = np.array([0, 0.012, 0], dtype="f")
         corrected = readout_rays(rays, np.stack([-omega, omega]))
         np.testing.assert_allclose(corrected[:, 1], rays[:, 1], atol=1e-6)
         np.testing.assert_allclose(np.linalg.norm(corrected, axis=-1), 1, atol=1e-6)
@@ -235,7 +350,12 @@ class Tests(unittest.TestCase):
         np.testing.assert_allclose(view.maps[0][0][0], new_map)
 
     def test_row_timing_falls_back_at_motion_boundaries(self):
-        from follow360.stabilize import GYRO_SCALE, READOUT_US, _integral_at, _row_motion
+        from follow360.stabilize import (
+            GYRO_SCALE,
+            READOUT_US,
+            _integral_at,
+            _row_motion,
+        )
 
         times = np.arange(0, 100001, 1000)
         sums = np.zeros((len(times), 6))
@@ -265,7 +385,7 @@ class Tests(unittest.TestCase):
     @staticmethod
     def shifted_pair(dx=-10, dy=5):
         """Two mirrored fisheyes with known displacement and opposite tints."""
-        from follow360.stitch import R, ROWS, X3_FOV, StitchedPair
+        from follow360.stitch import ROWS, X3_FOV, R, StitchedPair
 
         size = 768
         center = (size - 1) / 2
@@ -287,8 +407,8 @@ class Tests(unittest.TestCase):
         return StitchedPair(pair)
 
     def test_alignment_and_color_before_tracking(self):
-        from follow360.subject import patch
         from follow360.projection import preview
+        from follow360.subject import patch
 
         images = self.shifted_pair()
         np.testing.assert_allclose(
@@ -300,10 +420,9 @@ class Tests(unittest.TestCase):
         rotation = np.eye(3, dtype="f")
         area = patch(images, rotation, 1170, 350, 60, 100)
         pano = preview(images, Lens(), 1600, rotation)
-        np.testing.assert_allclose(
-            area.astype(float), pano[350:450, 1170:1230], atol=4
-        )
+        np.testing.assert_allclose(area.astype(float), pano[350:450, 1170:1230], atol=4)
         self.assertLess(np.mean(np.ptp(area, axis=2)), 3)
+
         # Both lenses should resolve the same features at the join.
         def disagreement(frames):
             view = View(frames, Lens(), np.pi / 2, 0, 161, 161, 12)
@@ -329,7 +448,7 @@ class Tests(unittest.TestCase):
         )
 
     def test_sweep_reversal_preserves_overlap_and_limits_stretch(self):
-        from follow360.stitch import LENS_FADE, R, SECTORS, aligned_rays
+        from follow360.stitch import LENS_FADE, SECTORS, R, aligned_rays
 
         # A view pans across both lenses and immediately returns. Include
         # a local object offset on top of the common lens calibration.
@@ -375,6 +494,7 @@ class Tests(unittest.TestCase):
 
     def test_stitch_history_is_local_to_continuous_decoding(self):
         from unittest.mock import patch
+
         from follow360.source import Source
 
         first = self.shifted_pair()
@@ -394,7 +514,9 @@ class Tests(unittest.TestCase):
             self.assertFalse(np.array_equal(frames[1].seam, second.seam))
             self.assertIsNone(frames[2].seam)
             np.testing.assert_array_equal(frames[3].seam, second.seam)
-            np.testing.assert_array_equal(next(source.images(start=1))[1].seam, second.seam)
+            np.testing.assert_array_equal(
+                next(source.images(start=1))[1].seam, second.seam
+            )
             sparse = list(source.images(step=3))
             np.testing.assert_array_equal(sparse[1][1].seam, second.seam)
 

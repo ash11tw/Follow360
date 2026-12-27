@@ -8,10 +8,11 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
-from .export import SIZES, framed_fov, render
+from .export import SIZES, render
 from .projection import Lens, View, basis, preview
 from .source import camera_proxy, pair
 from .stabilize import stabilized_source
+from .turns import ease_turns, framed_fov
 
 LENS = Lens()
 
@@ -126,7 +127,7 @@ def review_strip(source, output, start=0, interval=3, count=8):
     )
 
 
-def camera_ranges(source, shots, rotations):
+def camera_ranges(source, shots, rotations, mode="portrait", framing="balanced"):
     """Level angles to per-frame lens matrices. Never smooth across cuts."""
     if not shots:
         raise ValueError("Supply at least one reviewed shot")
@@ -157,6 +158,7 @@ def camera_ranges(source, shots, rotations):
         cam = cv2.GaussianBlur(
             cam, (1, 35), sigmaX=0, sigmaY=5.2, borderType=cv2.BORDER_REPLICATE
         )
+        cam = ease_turns(cam, source.fps, mode, framing)
         mat = np.stack([basis(y, p) for y, p, _ in cam]) @ rotations[a:b]
         ranges.append((a, b, np.column_stack([mat.reshape(-1, 9), cam[:, 2]])))
     return ranges
@@ -170,7 +172,7 @@ def export_reviewed(
         raise ValueError("Choose portrait or landscape and a new MP4 filename")
     progress("stabilizing", 0, source.frames)
     source, rotations = stabilized_source(source)
-    ranges = camera_ranges(source, shots, rotations)
+    ranges = camera_ranges(source, shots, rotations, mode, framing)
     return render_ranges(source, dest, ranges, mode, progress, framing, True)
 
 

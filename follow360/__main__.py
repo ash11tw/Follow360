@@ -35,8 +35,12 @@ def main():
         help="Fractions of the selection panorama",
     )
     track.add_argument("--mode", choices=("portrait", "landscape"), default="portrait")
+    framing_help = "Ease tight crops and fast pans, or retain the original framing"
     track.add_argument(
-        "--framing", choices=("balanced", "original"), default="balanced"
+        "--framing",
+        choices=("balanced", "original"),
+        default="balanced",
+        help=framing_help,
     )
     run = commands.add_parser("export")
     look = commands.add_parser("preview")
@@ -61,7 +65,7 @@ def main():
         "--framing",
         choices=("balanced", "original"),
         default="balanced",
-        help="Ease tight crops to preserve context or use the original zoom",
+        help=framing_help,
     )
     run.add_argument("--fast", action="store_true")
     run.add_argument("--distant", action="store_true")

@@ -81,7 +81,7 @@ def main():
     framing = (
         choose(
             "Framing",
-            "Balanced (less zoom on distant subjects)",
+            "Balanced (less zoom and smoother turns)",
             "Original (closer crop)",
         )
         .split()[0]

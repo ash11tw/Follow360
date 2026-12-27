@@ -165,7 +165,9 @@ def serve(folder, output_folder=None):
         mode: str = "portrait",
         framing: Framing = "balanced",
     ) -> dict:
-        """Render reviewed X3 shots locally. Each shot has 2+ [seconds,yaw,pitch,horizontal FOV] keys in level degrees. Read tracking_guide first."""
+        """Render reviewed X3 shots locally. Each shot has 2+ [seconds,yaw,pitch,horizontal FOV] keys in level degrees. Read tracking_guide first.
+        Balanced eases tight crops and fast pans. Original bypasses both adjustments.
+        """
         src = Source(*inputs(video, None))
         target = result_path(output)
         return launch(
@@ -195,7 +197,9 @@ def serve(folder, output_folder=None):
     ) -> dict:
         """Follow one reference face locally. Set stabilize=true for X3 gyro and horizon leveling. Use a new MP4 name. 9:16 portrait or
         16:9 landscape. Set distant for small faces (much slower). scans per second,
-        gap in seconds. Fast uses the matching LRV for close faces only. Check export_status for completion. Keep MCP running."""
+        gap in seconds. Fast uses the matching LRV for close faces only. Check export_status for completion. Keep MCP running.
+        Balanced eases tight crops and fast pans. Original bypasses both adjustments.
+        """
         nonlocal state
         if state["stage"] not in ("idle", "done", "failed", "cancelled"):
             raise ValueError("An export is running")
@@ -256,7 +260,9 @@ def serve(folder, output_folder=None):
         stabilize: bool = False,
         framing: Framing = "balanced",
     ) -> dict:
-        """Track forward from [left, top, width, height] fractions of subject_preview. No reference photo. End is exclusive. Check stopped_early in export_status."""
+        """Track forward from [left, top, width, height] fractions of subject_preview. No reference photo. End is exclusive. Check stopped_early in export_status.
+        Balanced eases tight crops and fast pans. Original bypasses both adjustments.
+        """
         subject.selection_pixels(box)
         src = Source(*inputs(video, None))
         target = result_path(output)

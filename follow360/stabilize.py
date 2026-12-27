@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from .projection import angles, basis, unit
+from .turns import ease_turns
 
 # Measured on the X3 29.97 fps pair. Offset is relative to the first regular
 # exposure sample, not relative to the isolated pre-record sample.
@@ -136,7 +137,7 @@ def _motion(source):
     return level @ rotations.transpose(0, 2, 1), turns
 
 
-def smooth_camera(curve, attitude, mode):
+def smooth_camera(curve, attitude, mode, fps=30, framing="balanced"):
     """Convert a level-frame face direction or camera matrix into lens coordinates."""
     if len(curve) != len(attitude):
         raise ValueError("Stabilization length mismatch")
@@ -158,10 +159,16 @@ def smooth_camera(curve, attitude, mode):
             borderType=cv2.BORDER_REPLICATE,
         )
     )
+    # Keep the face headroom offset separate from pitch so the original
+    # matrix product is unchanged on slow shots and in Original mode.
+    yaw, pitch = np.array([angles(d) for d in directions]).T
+    path = np.column_stack((yaw, pitch - tilt, fov))
+    planned = ease_turns(path, fps, mode, framing)
+    tilt = tilt - (planned[:, 1] - path[:, 1])
     camera = np.stack(
         [
-            basis(0, -down) @ basis(*angles(d))
-            for d, down in zip(directions, tilt, strict=True)
+            basis(0, -down) @ basis(y, p)
+            for y, p, down in zip(planned[:, 0], pitch, tilt, strict=True)
         ]
     )
-    return np.column_stack([(camera @ attitude).reshape(-1, 9), fov])
+    return np.column_stack([(camera @ attitude).reshape(-1, 9), planned[:, 2]])

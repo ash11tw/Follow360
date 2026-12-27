@@ -12,6 +12,7 @@ import numpy as np
 from .faces import Matcher
 from .projection import View, angles, search_views, unit
 from .source import Source, camera_proxy
+from .turns import ease_turns, framed_fov
 
 SIZES = {"portrait": (1080, 1920), "landscape": (1920, 1080)}
 RATE = 48000
@@ -139,16 +140,14 @@ def reel_audio(sources, ranges):
         written += segment[1] - segment[0]
 
 
-def framed_fov(fov, mode, framing):
-    """Ease out of tight crops without changing the aim or any wide shot."""
-    if framing == "original":
-        return fov
-    if framing != "balanced":
-        raise ValueError("Choose balanced or original framing")
-    # A quadratic taper joins the original angle with a continuous slope.
-    # Keep 30% of the requested zoom response even on the tightest shots.
-    wide = 53.0 if mode == "portrait" else 88.0
-    return fov + 0.70 * max(0.0, wide - fov) ** 2 / (2 * wide)
+def face_path(curve, fps, mode, framing):
+    """Plan an unstabilized face track with room for the head and torso."""
+    zoom = curve[:, 3]
+    yaw, pitch = np.array([angles(d) for d in curve[:, :3]]).T
+    tilt = np.deg2rad(13 if mode == "portrait" else 7) / np.maximum(1, zoom)
+    fov = np.minimum((53 if mode == "portrait" else 88) / zoom, 106)
+    camera = np.column_stack((yaw, np.clip(pitch - tilt, -1.55, 1.55), fov))
+    return ease_turns(camera, fps, mode, framing)
 
 
 def render(
@@ -188,6 +187,8 @@ def render(
         count = sound_count = 0
         for index, (a, b, curve) in enumerate(ranges):
             current = source if sources is None else sources[index]
+            if curve.shape[1] == 4:
+                curve = face_path(curve, current.fps, mode, framing)
             for n, images in current.images(start=a, stop=b):
                 if curve.shape[1] == 10:
                     row = curve[n - a]
@@ -202,15 +203,7 @@ def render(
                         rotation=row[:9].reshape(3, 3).astype(np.float32),
                     )
                 else:
-                    yaw, pitch = angles(curve[n - a, :3])
-                    zoom = curve[n - a, 3]
-                    # Bias down for headroom and torso. Keep horizontal field narrower in portrait.
-                    pitch = np.clip(
-                        pitch
-                        - np.deg2rad(13 if mode == "portrait" else 7) / max(1, zoom),
-                        -1.55,
-                        1.55,
-                    )
+                    yaw, pitch, fov = curve[n - a]
                     view = View(
                         images,
                         lens,
@@ -218,11 +211,7 @@ def render(
                         pitch,
                         width,
                         height,
-                        framed_fov(
-                            min((53 if mode == "portrait" else 88) / zoom, 106),
-                            mode,
-                            framing,
-                        ),
+                        framed_fov(fov, mode, framing),
                     )
                 image = view.draw(
                     images,
@@ -329,7 +318,8 @@ def export(
     )
     if stabilize:
         ranges = [
-            (a, b, smooth_camera(curve, attitude[a:b], mode)) for a, b, curve in ranges
+            (a, b, smooth_camera(curve, attitude[a:b], mode, source.fps, framing))
+            for a, b, curve in ranges
         ]
     if not ranges:
         raise ValueError(

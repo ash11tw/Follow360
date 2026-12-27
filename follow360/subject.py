@@ -145,7 +145,7 @@ class Subject:
         return [float(n / fps), (x % WIDTH / WIDTH - 0.5) * 360, pitch, float(fov)]
 
 
-def track(source, box, start, end, mode, rotations, progress):
+def track(source, box, start, end, mode, rotations, progress, framing="balanced"):
     selection_pixels(box)
     a = frame_number(source, start)
     duration = float(source.frames / source.fps)
@@ -172,7 +172,7 @@ def track(source, box, start, end, mode, rotations, progress):
         raise ValueError(
             "Lost the selection immediately. Try a clearer frame or tighter box."
         )
-    ranges = camera_ranges(source, [keys], rotations)
+    ranges = camera_ranges(source, [keys], rotations, mode, framing)
     return ranges, ranges[0][1] < b
 
 
@@ -195,7 +195,7 @@ def export_subject(
         raise ValueError("Invalid output mode or framing")
     progress("preparing", 0, source.frames)
     source, rotations = prepare_subject(source, stabilize)
-    ranges, lost = track(source, box, start, end, mode, rotations, progress)
+    ranges, lost = track(source, box, start, end, mode, rotations, progress, framing)
     result = render_ranges(source, output, ranges, mode, progress, framing, stabilize)
     result.update(stopped_early=lost, tracked_until=result["cuts_seconds"][0][1])
     return result

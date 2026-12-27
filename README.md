@@ -56,9 +56,13 @@ Output is H.264 at the source frame rate, either **1080 × 1920** or **1920 × 1
 
 ## Framing
 
-**Balanced** is the default for exports and portrait review crops. It eases back on the tightest zooms so the subject stays in context and the image needs less enlargement. The camera still follows the same direction. In portrait, a requested 16° view becomes about 25°, a 30° view becomes 33.5°, and views of 53° or wider keep their angle. Landscape keeps angles of 88° or wider. Balanced uses cubic interpolation when sampling the original images. It cannot recover detail hidden by snow or blur.
+**Balanced** is the default for exports and portrait review crops. It eases back on the tightest zooms so the subject stays in context and the image needs less enlargement. For still previews and ordinary pans in portrait, a requested 16° view becomes about 25°, a 30° view becomes 33.5°, and views of 53° or wider keep their angle. Landscape keeps angles of 88° or wider. Balanced uses cubic interpolation when sampling the original images. It cannot recover detail hidden by snow or blur.
 
-Choose **Original** for the previous tighter crop and interpolation. The Mac workflows offer both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools.
+On fast tracking pans, Balanced also eases the virtual camera's heading, tilt and zoom. A wide view aimed too far down can look past straight down. The ground then appears to roll backwards as the camera pans. Follow360 accounts for the frame shape and tries to keep both poles outside the picture. It limits how far the aim can move to keep the subject in view. The effect fades in and out within each shot. The adjustment uses one perspective view per frame and works with box selection, reference faces and reviewed paths.
+
+This adjustment depends on movement over time. Check a moving preview or short export through a turn. A single review frame shows only the zoom adjustment. Extreme close passes can still show perspective changes, and lens obstructions can still soften part of the image.
+
+Choose **Original** to skip automatic turn easing and keep the previous crop and interpolation. The Mac workflows offer both choices. Use `--framing original` on the export command or `framing="original"` with the Python and MCP export tools.
 
 For manual keyframes, keep the requested angle as your input. The portrait `review_frame` tool returns the displayed angle in `horizontal_fov`. Feeding that adjusted value back into Balanced would widen it again.
 

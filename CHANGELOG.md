@@ -1,6 +1,8 @@
 # Follow360 release notes
 
-## Unreleased
+## v0.3.0 — Smoother turns and X3 stitching
+
+- Detect fast pans in Balanced exports and ease yaw, tilt and zoom within each shot. Limit views that look past straight up or down while keeping the original aim near the center. Works in portrait and landscape for any selected subject, reference face or reviewed camera path. Choose Original to skip this adjustment.
 
 - Reduce shake on fast turns in stabilized 29.97 fps X3 pairs. Interpolate cumulative gyro measurements between samples and compensate for rolling shutter with row-dependent projection. Standard previews, tracking and exports share the correction. Missing motion samples at the edge of a readout disable row correction for that frame.
 
@@ -11,6 +13,10 @@
 - Align overlapping fisheye images and match their colors before tracking or framing. The preview, selection tracker, reference-face search and export use the same stitching method. Already-stitched panoramas pass through unchanged.
 - Use 191° for the default X3 lens angle across all tools. Explicit custom geometry keeps manual projection. For previous face previews and exports, select 200°.
 - Fall back to nominal geometry on textureless frames. Occlusion and large differences in viewpoint can still affect the join.
+
+### Verification and limits
+
+The offline suite checks pan direction, longitude wrapping, both output shapes, frame rates, cut isolation, face framing and gyro compensation. A local comparison on a paired X3 close pass reduced peak virtual pan speed from 7.6° to 5.1° per frame at 29.97 fps. This is one measured example. Perspective changes, close objects at the join and obstructions on a lens may still be visible.
 
 ## v0.2.0 — Select a person or object
 

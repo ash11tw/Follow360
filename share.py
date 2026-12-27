@@ -38,6 +38,7 @@ MODULES = (
     "stabilize",
     "stitch",
     "subject",
+    "turns",
 )
 
 
