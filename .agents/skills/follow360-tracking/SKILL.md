@@ -29,7 +29,7 @@ Supply `start_reviewed_export` with one list per shot. Each row is [source secon
 
 ## Export and verify
 
-Choose the requested aspect ratio. Default to a balanced portrait edit with original camera sound. Keep room around the subject and avoid over-enlarging distant targets. Use original framing when exact angles matter. Enable stabilization on supported X3 pairs. Stitched 2:1 panoramas use their existing orientation.
+Choose the requested aspect ratio. Default to a balanced portrait edit with original camera sound. Keep room around the subject and avoid over-enlarging distant targets. Use original framing when exact angles matter. Enable stabilization on supported X3 pairs. The default geometry corrects for the timing of each sensor row. When investigating shake, check background features across the whole turn at normal speed. Compare the same framing with and without gyro correction, and distinguish whole-view motion from a local join error. Stitched 2:1 panoramas use their existing orientation.
 
 Choose a new MP4 filename. Keep the MCP session running and poll `export_status`. The server returns paths and metadata. Inspect the local video near the beginning, middle, end and any crossings. Verify dimensions, duration, sound and tracking. State any uncertainty or early stop and give the user a clickable file link.
 

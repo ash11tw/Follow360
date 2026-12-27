@@ -7,7 +7,7 @@ import numpy as np
 
 from .projection import draw, preview, projection
 from .review import LENS, camera_ranges, frame_number, render_ranges
-from .stabilize import orientation
+from .stabilize import orientation, stabilized_source
 
 WIDTH, HEIGHT = 1600, 800
 
@@ -16,6 +16,12 @@ def attitudes(source, stabilize):
     if stabilize:
         return orientation(source)
     return np.broadcast_to(np.eye(3, dtype="f"), (source.frames, 3, 3))
+
+
+def prepare_subject(source, stabilize):
+    if stabilize:
+        return stabilized_source(source)
+    return source, attitudes(source, False)
 
 
 def selection_frame(source, start, rotations):
@@ -188,7 +194,7 @@ def export_subject(
     if mode not in ("portrait", "landscape") or framing not in ("balanced", "original"):
         raise ValueError("Invalid output mode or framing")
     progress("preparing", 0, source.frames)
-    rotations = attitudes(source, stabilize)
+    source, rotations = prepare_subject(source, stabilize)
     ranges, lost = track(source, box, start, end, mode, rotations, progress)
     result = render_ranges(source, output, ranges, mode, progress, framing, stabilize)
     result.update(stopped_early=lost, tracked_until=result["cuts_seconds"][0][1])

@@ -106,7 +106,7 @@ class Tests(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("follow360.review.orientation", return_value=[np.eye(3)]),
+            patch("follow360.review.stabilized_source", return_value=(source, [np.eye(3)])),
         ):
             for framing in ("balanced", "original"):
                 result = review_frame(
@@ -164,6 +164,89 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(ranges), 2)
         self.assertLess(ranges[0][2][1, 2], -0.99)
         self.assertAlmostEqual(ranges[0][2][1, 3], 2)
+
+    def test_subsample_gyro_avoids_turn_jitter(self):
+        from follow360.stabilize import _integral_at
+
+        ticks = np.arange(0, 400000, 1000)
+        speed = np.array([0.002, -0.001, 0.003])
+        values = ticks[:, None] * speed
+        frames = 1200 + np.arange(10) * 100100 / 3
+        poses = _integral_at(ticks, values, frames)
+        np.testing.assert_allclose(poses, frames[:, None] * speed)
+        self.assertLess(np.max(np.abs(np.diff(poses, n=2, axis=0))), 1e-9)
+        # Rounding to the next tick would alternately integrate 33 or 34 samples.
+        rounded = values[np.searchsorted(ticks, frames)]
+        self.assertGreater(np.max(np.abs(np.diff(rounded, n=2, axis=0))), 1)
+        with self.assertRaises(ValueError):
+            _integral_at(ticks, values, np.array([ticks[-1] + 1]))
+
+    def test_readout_compensates_both_lenses(self):
+        from follow360.projection import readout_rays, unit
+        from follow360.stitch import X3_FOV
+
+        rays = unit(np.array([
+            [[0, .65, 1], [0, 0, 1], [0, -.65, 1]],
+            [[0, .65, -1], [0, 0, -1], [0, -.65, -1]],
+        ], dtype="f"))
+        omega = np.array([0, .012, 0], dtype="f")
+        corrected = readout_rays(rays, np.stack([-omega, omega]))
+        np.testing.assert_allclose(corrected[:, 1], rays[:, 1], atol=1e-6)
+        np.testing.assert_allclose(np.linalg.norm(corrected, axis=-1), 1, atol=1e-6)
+        # Undo the known angular velocity at each projected sensor row.
+        for row, ref in zip(corrected.reshape(-1, 3), rays.reshape(-1, 3)):
+            x, y, z = row
+            r = np.hypot(x, y)
+            t = -y * np.arctan2(r, abs(z)) / max(r, 1e-7) * 360 / (np.pi * X3_FOV)
+            restored = cv2.Rodrigues(-t * omega)[0] @ row
+            np.testing.assert_allclose(restored, ref, atol=2e-6)
+        self.assertIs(readout_rays(rays, None), rays)
+        self.assertIs(readout_rays(rays, np.zeros((2, 3))), rays)
+
+    def test_readout_uses_absolute_frames_and_private_reader(self):
+        from follow360.source import Source
+        from follow360.stabilize import stabilized_source
+
+        reader = Source.__new__(Source)
+        reader.tracks, reader.layout = [0, 1], "pair"
+        turns = np.arange(48, dtype="f").reshape(8, 2, 3) * 0.0002
+        rotations = np.repeat(np.eye(3)[None], 8, axis=0)
+
+        def read(track, start, step, small):
+            for n in range(start, 8, step):
+                yield n, np.zeros((64, 64, 3), np.uint8)
+
+        with patch("follow360.stabilize._motion", return_value=(rotations, turns)):
+            stable, poses = stabilized_source(reader)
+        self.assertIsNone(reader.row_motion)
+        self.assertIs(poses, rotations)
+        with patch("follow360.source.read", read):
+            pairs = list(stable.images(start=2, step=3))
+        self.assertEqual([n for n, _ in pairs], [2, 5])
+        for n, images in pairs:
+            np.testing.assert_array_equal(images.row_motion, turns[n])
+        # A cached view entirely outside the overlap must still update its rays.
+        first, second = [pair[1] for pair in pairs]
+        view = View(first, Lens(), 0, 0, 64, 64, 46)
+        old_map = view.maps[0][0][0].copy()
+        view.draw(second)
+        new_map = View(second, Lens(), 0, 0, 64, 64, 46).maps[0][0][0]
+        self.assertFalse(np.array_equal(old_map, new_map))
+        np.testing.assert_allclose(view.maps[0][0][0], new_map)
+
+    def test_row_timing_falls_back_at_motion_boundaries(self):
+        from follow360.stabilize import GYRO_SCALE, READOUT_US, _integral_at, _row_motion
+
+        times = np.arange(0, 100001, 1000)
+        sums = np.zeros((len(times), 6))
+        sums[:, 5] = times
+        mid = np.array([500, 30000, 67670, 99000])
+        rotations = _row_motion(times, sums, mid, _integral_at(times, sums, mid))
+        np.testing.assert_array_equal(rotations[[0, 3]], 0)
+        np.testing.assert_allclose(
+            rotations[1, :, 0], np.array([1, -1]) * GYRO_SCALE * READOUT_US / 2
+        )
+        np.testing.assert_allclose(rotations[1], rotations[2])
 
     def test_gyro_removes_camera_motion(self):
         from follow360.stabilize import smooth_camera

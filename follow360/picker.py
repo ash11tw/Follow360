@@ -4,7 +4,7 @@ import base64
 
 import cv2
 
-from .subject import attitudes, selection_frame, selection_pixels
+from .subject import prepare_subject, selection_frame, selection_pixels
 
 
 def select_box(source, stabilize):
@@ -15,7 +15,7 @@ def select_box(source, stabilize):
         raise RuntimeError(
             "Install Tk for your Python (Homebrew python-tk@3.12) or use the track command."
         ) from exc
-    rotations = attitudes(source, stabilize)
+    source, rotations = prepare_subject(source, stabilize)
     root = tk.Tk()
     root.title("Follow360  ·  Select a subject")
     root.resizable(False, False)

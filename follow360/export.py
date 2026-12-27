@@ -285,12 +285,12 @@ def export(
         raise ValueError("Select fast or distant, not both")
     attitude = None
     if stabilize:
-        from .stabilize import orientation, smooth_camera
+        from .stabilize import smooth_camera, stabilized_source
 
         if lens.front_roll or lens.back_roll:
             raise ValueError("Use the original lens rotations for X3 stabilization")
         progress("gyro", 0, source.frames)
-        attitude = orientation(source)
+        source, attitude = stabilized_source(source)
     scan_source = camera_proxy(source) if fast else source
     matcher = Matcher(photo)
     step = max(1, round(float(source.fps) / scans))

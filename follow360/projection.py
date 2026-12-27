@@ -63,7 +63,9 @@ class View:
         self.seam = getattr(images, "seam", None)
         # A search view may be reused with a different frame's stitch.
         near_join = len(images) == 2 and np.min(np.abs(rays[..., 2])) < EDGE_Z
-        self.rays = rays if near_join and lens == Lens() else None
+        self.motion = getattr(images, "row_motion", None)
+        dynamic = near_join or self.motion is not None
+        self.rays = rays if dynamic and lens == Lens() else None
 
     def direction(self, x, y):
         a = (x + 0.5 - self.w / 2) / self.f
@@ -78,9 +80,11 @@ class View:
         from types import SimpleNamespace
 
         seam = getattr(images, "seam", None)
-        if self.rays is not None and self.seam is not seam:
+        motion = getattr(images, "row_motion", None)
+        if self.rays is not None and (self.seam is not seam or self.motion is not motion):
             self.maps = projection(images, self.lens, self.rays, self.w, self.h)
             self.seam = seam
+            self.motion = motion
         return SimpleNamespace(
             image=draw(images, self.maps, interpolation, self.lens),
             direction=self.direction,
@@ -93,7 +97,32 @@ class LensMaps(list):
     balance = None
 
 
+def readout_rays(rays, motion):
+    """Project center-time rays into a moving pair of fisheye sensors.
+
+    The lenses mirror horizontally and share the vertical readout direction.
+    Use the incident ray to estimate the sensor row, then refine it once.
+    A quadratic through the three gyro poses follows changes in turn rate.
+    """
+    if motion is None or np.max(np.abs(motion)) < 1e-7:
+        return rays
+    first, last = (cv2.Rodrigues(v)[0] for v in motion)
+    linear = cv2.transform(rays, 0.5 * (last - first))
+    quadratic = cv2.transform(rays, 0.5 * (first + last) - np.eye(3, dtype="f"))
+    result = rays
+    for _ in range(2):
+        x, y, z = cv2.split(result)
+        radius = np.hypot(x, y)
+        theta = np.arctan2(radius, np.abs(z))
+        row = -y * theta / np.maximum(radius, 1e-7) * (360 / (np.pi * X3_FOV))
+        t = row[..., None].astype("f", copy=False)
+        result = rays + t * (linear + t * quadratic)
+    return unit(result)
+
+
 def projection(images, lens, rays, width, height):
+    if len(images) == 2 and lens == Lens():
+        rays = readout_rays(rays, getattr(images, "row_motion", None))
     x, y, z = cv2.split(rays)
     h, w = images[0].shape[:2]
     if len(images) == 1:

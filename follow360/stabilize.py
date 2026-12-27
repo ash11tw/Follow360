@@ -1,6 +1,7 @@
 """Level X3 views and smooth the follow trajectory in a gravity-aligned frame."""
 
 import struct
+from copy import copy
 
 import cv2
 import numpy as np
@@ -9,7 +10,8 @@ from .projection import angles, basis, unit
 
 # Measured on the X3 29.97 fps pair. Offset is relative to the first regular
 # exposure sample, not relative to the isolated pre-record sample.
-SYNC_US = 164000
+SYNC_US = 166200  # Approximate center of readout for a 29.97 fps pair.
+READOUT_US = 15500
 GYRO_SCALE = 1.065264e-6
 
 
@@ -46,7 +48,40 @@ def motion_blocks(path):
     return raw, ex
 
 
+def _integral_at(times, cumulative, query):
+    """Sample integrated motion at exposure times between IMU ticks."""
+    right = np.searchsorted(times, query)
+    if np.any(right < 1) or np.any(right >= len(times)):
+        raise ValueError("Motion data does not span the exposure")
+    left = right - 1
+    frac = (query - times[left]) / (times[right] - times[left])
+    return cumulative[left] + frac[..., None] * (cumulative[right] - cumulative[left])
+
+
+def _row_motion(times, cumulative, centers, center_values):
+    """Rotations from the middle of a frame to its first and last rows."""
+    endpoints = centers[:, None] + np.array([-READOUT_US // 2, READOUT_US // 2])
+    valid = (endpoints[:, 0] > times[0]) & (endpoints[:, 1] <= times[-1])
+    turns = np.zeros((len(centers), 2, 3), dtype="f")
+    samples = _integral_at(times, cumulative, endpoints[valid])
+    delta = samples - center_values[valid, None]
+    turns[valid] = -delta[..., [5, 3, 4]] * GYRO_SCALE
+    return turns
+
+
+def stabilized_source(source):
+    """Keep row timing on a private reader so other exports stay independent."""
+    reader = copy(source)
+    rotations, reader.row_motion = _motion(source)
+    return reader, rotations
+
+
 def orientation(source):
+    """Level camera rotations at the center of each frame."""
+    return _motion(source)[0]
+
+
+def _motion(source):
     if (
         source.layout != "pair"
         or abs(float(source.fps) - 30000 / 1001) > 0.001
@@ -74,14 +109,17 @@ def orientation(source):
     # camera axis. The inverse camera motion moves a fixed world direction.
     data = raw["v"].astype(np.int64) - 32768
     np.cumsum(data, axis=0, out=data)
-    changes = np.diff(data[indices], axis=0)
+    centers = _integral_at(raw["t"], data, time)
+    turns = _row_motion(raw["t"], data, time, centers)
+    changes = np.diff(centers, axis=0)
     del data
     delta = -changes[:, [5, 3, 4]] * GYRO_SCALE
     rotations = np.empty((count, 3, 3))
     rotations[0] = np.eye(3)
     for i, d in enumerate(delta):
         rotations[i + 1] = cv2.Rodrigues(d)[0] @ rotations[i]
-    force = -changes[:, [2, 0, 1]] / np.diff(indices)[:, None]
+    ticks = np.interp(time, raw["t"], np.arange(len(raw)))
+    force = -changes[:, [2, 0, 1]] / np.diff(ticks)[:, None]
     gravity = np.einsum("nji,nj->ni", (rotations[1:] + rotations[:-1]) * 0.5, force)
     smooth = cv2.GaussianBlur(
         gravity, (1, 181), sigmaX=0, sigmaY=34, borderType=cv2.BORDER_REPLICATE
@@ -95,7 +133,7 @@ def orientation(source):
         ref = np.array([0.0, 0.0, 1.0])
     right = unit(np.cross(up, ref))
     level = np.stack([right, up, np.cross(right, up)], axis=1)
-    return level @ rotations.transpose(0, 2, 1)
+    return level @ rotations.transpose(0, 2, 1), turns
 
 
 def smooth_camera(curve, attitude, mode):

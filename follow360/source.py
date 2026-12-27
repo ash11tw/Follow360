@@ -53,6 +53,8 @@ def pair(path):
 
 
 class Source:
+    row_motion = None
+
     def __init__(self, video, second=None):
         video = Path(video).expanduser().resolve(strict=True)
         if second:
@@ -120,6 +122,8 @@ class Source:
                     images = [im[:, :mid], im[:, mid:]]
                 if len(images) == 2:
                     images = StitchedPair(images, previous)
+                    if self.row_motion is not None:
+                        images.row_motion = self.row_motion[n]
                     if step == 1:
                         previous = images.seam
                 yield n, images
@@ -178,6 +182,7 @@ def camera_proxy(source):
             "The proxy does not match both lenses. Select Standard instead."
         )
     proxy.layout = "packed"
+    proxy.row_motion = source.row_motion
     return proxy
 
 

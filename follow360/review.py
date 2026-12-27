@@ -11,7 +11,7 @@ import numpy as np
 from .export import SIZES, framed_fov, render
 from .projection import Lens, View, basis, preview
 from .source import camera_proxy, pair
-from .stabilize import orientation
+from .stabilize import stabilized_source
 
 LENS = Lens()
 
@@ -70,7 +70,8 @@ def review_frame(
         -360 <= yaw <= 360 and -90 <= pitch <= 90 and 5 <= fov <= 130
     ):
         raise ValueError("Invalid yaw, pitch or horizontal FOV")
-    rotation = orientation(source)[n]
+    source, rotations = stabilized_source(source)
+    rotation = rotations[n]
     index, images = next(source.images(start=n), (None, None))
     if n != index:
         raise ValueError("Could not read the selected frame")
@@ -100,7 +101,7 @@ def review_strip(source, output, start=0, interval=3, count=8):
     first = frame_number(source, start)
     step = round(interval * float(source.fps))
     stop = min(source.frames, first + step * count)
-    rotations = orientation(source)
+    source, rotations = stabilized_source(source)
     try:
         reader = camera_proxy(source)
     except ValueError:
@@ -168,7 +169,8 @@ def export_reviewed(
     if mode not in SIZES or dest.suffix.lower() != ".mp4" or dest.exists():
         raise ValueError("Choose portrait or landscape and a new MP4 filename")
     progress("stabilizing", 0, source.frames)
-    ranges = camera_ranges(source, shots, orientation(source))
+    source, rotations = stabilized_source(source)
+    ranges = camera_ranges(source, shots, rotations)
     return render_ranges(source, dest, ranges, mode, progress, framing, True)
 
 

@@ -235,7 +235,8 @@ def serve(folder, output_folder=None):
     def subject_preview(video: str, start: float = 0, stabilize: bool = False) -> dict:
         """Save a local panorama for selecting a box. Match start and stabilization on export."""
         src = Source(*inputs(video, None))
-        image = subject.selection_frame(src, start, subject.attitudes(src, stabilize))
+        src, rotations = subject.prepare_subject(src, stabilize)
+        image = subject.selection_frame(src, start, rotations)
         saved = review.save(image, result_path(f"selection-{uuid4().hex}.jpg"))
         return {
             **saved,

@@ -80,13 +80,12 @@ def main():
 
     if action in ("selection", "track"):
         from .review import save
-        from .subject import attitudes, export_subject, selection_frame
+        from .subject import export_subject, prepare_subject, selection_frame
 
         source = Source(args.pop("video"))
         if action == "selection":
-            image = selection_frame(
-                source, args["start"], attitudes(source, args["stabilize"])
-            )
+            source, rotations = prepare_subject(source, args["stabilize"])
+            image = selection_frame(source, args["start"], rotations)
             result = save(image, args["output"])
         else:
             result = export_subject(source, progress=progress, **args)

@@ -27,6 +27,12 @@ Setup creates a virtual environment, installs the requirements, checks the H.264
 
 Open a stitched 2:1 panorama or choose either file of a matching X3 pair. Keep both original lenses together, for example `VID_20250101_123456_00_001.insv` and `VID_20250101_123456_10_001.insv`. An optional matching LRV file speeds up some previews and face searches.
 
+## Stabilization during fast turns
+
+For paired X3 recordings at 29.97 fps, enabling stabilization interpolates the gyro measurements at each frame’s exposure time. The sensors read rows at slightly different times. Follow360 estimates the angle at each row before sampling the original lenses. This helps reduce shake and skew during fast turns. The picker, CLI and MCP use the same correction for stabilized previews and exports. Use the default lens geometry for row correction.
+
+The timing constants are estimates for the tested recording mode. Firmware, lens geometry and camera settings may affect them. Rapid pans can still look uneven at the recorded frame rate. Stabilization cannot recover missing detail from motion blur.
+
 ## Stitching comes first
 
 The Mac app, CLI and MCP tools automatically align paired X3 lenses before selection, tracking and export. Follow360 measures corresponding features around the lens overlap, adjusts the join for nearby objects and balances the two views using matching colors. It computes the stitch in camera coordinates. Stabilization and framing then sample those coordinates directly from the source pixels, so there is no intermediate panorama encode. A 2:1 video that is already stitched skips this step.
@@ -126,7 +132,7 @@ The face workflow accepts a full 2:1 equirectangular video. Use `--stabilize` on
 
 - Use footage and reference photos you have permission to process. Check identities and obtain appropriate permission before sharing an edit. Avoid posting footage or private paths in public issues.
 - Frame processing runs locally without language-model calls. MCP exposes filenames, local paths, the guide and result metadata. Any assistant you use may process prompts, tool responses or images you explicitly share under its own settings.
-- Fisheye geometry and gyro timing are approximate. The gyro implementation was calibrated on one X3 recording. Other firmware, frame rates and camera models may behave differently. Snow, blur and stitching errors can hide detail. Check the horizon, seams and cut boundaries.
+- Fisheye geometry and gyro timing are approximate. Other firmware, frame rates and camera models may behave differently. Snow, blur and stitching errors can hide detail. Check the horizon, seams and cut boundaries.
 - Face matching can miss or confuse similar faces. Review uncertain matches. The program cannot restore details lost at long distances.
 
 ## Development and credits

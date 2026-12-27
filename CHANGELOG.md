@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduce shake on fast turns in stabilized 29.97 fps X3 pairs. Interpolate cumulative gyro measurements between samples and compensate for rolling shutter with row-dependent projection. Standard previews, tracking and exports share the correction. Missing motion samples at the edge of a readout disable row correction for that frame.
+
 - Reduce stretching as the view crosses a lens boundary and turns back. Smooth consecutive alignment estimates, spread lens calibration over a wider angle and keep local depth adjustments near the join.
 
 - Match brightness and tint locally around the lens join. Reduce uneven shading on smooth surfaces while keeping the narrow blend for fine detail. Add automated checks for exposure, tint, wraparound, real scene gradients and clipping.
