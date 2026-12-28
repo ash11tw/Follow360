@@ -33,9 +33,9 @@ BASIS = np.column_stack((np.ones(SECTORS), np.sin(PHI), np.cos(PHI)))
 class StitchedPair(list):
     """Original pixels plus a per-frame stitch, also usable by cached views."""
 
-    def __init__(self, images, previous=None):
+    def __init__(self, images, previous=None, *, steady=False):
         super().__init__(images)
-        self.seam, self.gains, self.balance = alignment(images, previous)
+        self.seam, self.gains, self.balance = alignment(images, previous, steady=steady)
 
 
 @lru_cache(maxsize=3)
@@ -55,7 +55,7 @@ def strip_maps(size):
     )
 
 
-def alignment(images, previous=None):
+def alignment(images, previous=None, *, steady=False):
     size = images[0].shape[0]
     if size < 384 or any(im.shape != (size, size, 3) for im in images):
         return None, None, None
@@ -68,7 +68,7 @@ def alignment(images, previous=None):
     quality = np.zeros(SECTORS)
     for i in range(SECTORS):
         y = (i + 1) * STEP
-        template = a[y - MAX_Y : y + MAX_Y, MAX_X : -MAX_X]
+        template = a[y - MAX_Y : y + MAX_Y, MAX_X:-MAX_X]
         if cv2.meanStdDev(template)[1][0, 0] < 5:
             continue
         scores = cv2.matchTemplate(
@@ -88,7 +88,7 @@ def alignment(images, previous=None):
         quality[i] = min(1, margin * 8) * min(1, 4 * (peak - 0.67))
     if not quality.any():
         return None, None, None
-    seam = smooth_matches(shifts, quality, previous)
+    seam = smooth_matches(shifts, quality, previous, steady=steady)
     gains, balance = color_gains(strips, seam)
     return seam, gains, balance
 
@@ -162,7 +162,9 @@ def local_balance(a, b, valid):
     mismatch = np.mean(np.abs(residual), axis=(1, 2))
     flat *= np.minimum(1, mismatch / 0.02)
     delta = np.clip(level - colors, -0.08, 0.08)
-    slope = _smooth_strip(delta, np.broadcast_to(flat[:, None], valid.shape), 2, 8, 0.065)
+    slope = _smooth_strip(
+        delta, np.broadcast_to(flat[:, None], valid.shape), 2, 8, 0.065
+    )
     left = slope - 0.5 * local
     right = slope + 0.5 * local
     return left.astype("f"), right.astype("f")
@@ -187,7 +189,7 @@ def subpixel(left, peak, right):
     return 0.5 * (right - left) / max(2 * peak - left - right, 1e-6)
 
 
-def smooth_matches(shifts, quality, previous=None):
+def smooth_matches(shifts, quality, previous=None, *, steady=False):
     """Separate broad lens misalignment from local parallax around the ring."""
     trend = np.zeros_like(shifts)
     strength = 0.0
@@ -202,13 +204,21 @@ def smooth_matches(shifts, quality, previous=None):
             error = np.linalg.norm(shifts - trend, axis=1)
             weights = quality / np.maximum(1, error / 2)
             strength = min(1, np.sum(weights**2) / 18)
-    trend *= strength
-    if previous is not None:
-        # A few features dropping out should not change the calibration of
-        # the entire lens. Forget a prior that disagrees with a new strong fit.
+    if previous is None or not steady:
+        trend *= strength
+        if previous is not None:
+            prior = previous[:, 3:5]
+            if strength < 0.5 or np.mean((trend - prior) ** 2) < 36:
+                trend = prior + (0.05 + 0.15 * strength) * (trend - prior)
+    else:
+        # Sparse matches are a loss of evidence, not a new lens calibration.
+        # Do not contract an established calibration towards zero on every
+        # featureless patch. Allow an immediate reset on a strong new fit.
         prior = previous[:, 3:5]
         if strength < 0.5 or np.mean((trend - prior) ** 2) < 36:
-            trend = prior + (0.05 + 0.15 * strength) * (trend - prior)
+            trend = prior + (0.045 * strength) * (trend - prior)
+        else:
+            trend *= strength
     residual = shifts - trend
     confidence = quality**2
     if strength > 0.5:
@@ -222,6 +232,15 @@ def smooth_matches(shifts, quality, previous=None):
     offset = np.clip(offset, [-MAX_X, -MAX_Y], [MAX_X, MAX_Y])
     confidence = np.clip(support * 4 + strength * 0.45, 0, 1)
     offset = stabilize_offsets(offset, None if previous is None else previous[:, :2])
+    if steady and previous is not None:
+        past = previous[:, :2]
+        # A sector losing its matches should not snap back to the broad
+        # calibration for a frame. Let its local correction decay gently.
+        # Dense matches still follow a nearby object immediately.
+        trust = smoothstep(support / 0.35)
+        carry = trend + 0.84 * (past - previous[:, 3:5])
+        offset = offset * trust + carry * (1 - trust)
+        offset = np.clip(offset, [-MAX_X, -MAX_Y], [MAX_X, MAX_Y])
     # The full displacement aligns the overlap. Only its low-frequency
     # component should affect rays far inside either lens.
     return np.column_stack((offset, confidence, trend)).astype("f")

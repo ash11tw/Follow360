@@ -1,6 +1,8 @@
 """A Finder-friendly launcher using native macOS dialogs."""
 
+import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import cv2
 from .export import export
 from .projection import Lens, preview
 from .source import Source
+from .stabilize import gyro_candidate
 
 
 def ask(script):
@@ -37,13 +40,18 @@ def main():
         'POSIX path of (choose file with prompt "Choose an X3 INSV or a stitched 2:1 MP4")'
     )
     src = Source(video)
-    selecting = choose(
+    workflow = choose(
         "What would you like to follow?",
         "Select a person or object",
         "Match a reference face",
-    ).startswith("Select")
+        "Use reviewed keyframes (JSON)",
+    )
+    selecting = workflow.startswith("Select")
+    reviewed = workflow.startswith("Use reviewed")
     lens = Lens()
-    if not selecting and (len(src.tracks) == 2 or src.layout == "packed"):
+    if workflow.startswith("Match") and (
+        len(src.tracks) == 2 or src.layout == "packed"
+    ):
         _, images = next(src.images(small=True))
         with tempfile.TemporaryDirectory() as tmp:
             for i in range(20):
@@ -69,14 +77,16 @@ def main():
             else:
                 raise SystemExit("Check the source in Insta360 Studio")
     stabilize = False
-    if (
-        src.layout == "pair"
-        and not (lens.front_roll or lens.back_roll)
-        and abs(float(src.fps) - 29.97) < 0.01
-    ):
+    if gyro_candidate(src) and not (lens.front_roll or lens.back_roll):
         stabilize = choose(
             "Camera movement", "Stabilize with X3 gyro", "Original movement"
         ).startswith("Stabilize")
+    if src.layout != "panorama" and lens == Lens():
+        src.steady_seam = choose(
+            "Lens alignment during motion",
+            "Standard",
+            "Steady seam (experimental)",
+        ).startswith("Steady")
     mode = choose("Output shape", "Portrait 9:16", "Landscape 16:9").split()[0].lower()
     framing = (
         choose(
@@ -91,7 +101,12 @@ def main():
         from .picker import select_box
         from .subject import export_subject
 
-        box, start, end = select_box(src, stabilize)
+        options = select_box(src, stabilize)
+    elif reviewed:
+        from .review import export_reviewed
+
+        plan = ask('POSIX path of (choose file with prompt "Choose a shots JSON file")')
+        shots = json.loads(Path(plan).read_text(encoding="utf-8"))
     else:
         photo = ask(
             'POSIX path of (choose file with prompt "Choose a JPG or PNG with one clear face")'
@@ -117,16 +132,36 @@ def main():
         dest += ".mp4"
 
     def show(stage, n, total):
-        print(f"\r{stage} {n}/{total or '?'}     ", end="", flush=True)
+        if sys.stdout.isatty():
+            print(f"\r{stage} {n}/{total or '?'}     ", end="", flush=True)
 
     if selecting:
         result = export_subject(
-            src, dest, box, start, end, mode, stabilize, framing, show
+            src,
+            dest,
+            mode=mode,
+            stabilize=stabilize,
+            framing=framing,
+            progress=show,
+            **options,
         )
         if result["stopped_early"]:
             print(
                 f"\nSelection lost at {result['tracked_until']:.2f} s. Export ends at the last match."
             )
+        if result["needs_review"]:
+            print(
+                "\nCheck these source seconds for missed matches:",
+                result["review_seconds"],
+            )
+        if "check_sheet" in result:
+            print("\nReview sheet:", result["check_sheet"])
+        if "check_warning" in result:
+            print("\nCould not save review sheet:", result["check_warning"])
+    elif reviewed:
+        result = export_reviewed(
+            src, dest, shots, mode, show, framing, stabilize=stabilize
+        )
     else:
         result = export(
             video,
@@ -140,6 +175,7 @@ def main():
             distant=search.startswith("Small"),
             fast=search.startswith("Fast"),
             progress=show,
+            steady_seam=src.steady_seam,
         )
     print("\nSaved", result["output"])
     if not result["audio"]:

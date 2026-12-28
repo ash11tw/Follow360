@@ -9,6 +9,8 @@ FILES = (
     ".gitignore",
     ".gitattributes",
     "README.md",
+    "GUIDE.md",
+    "examples/demo.py",
     "LICENSE",
     "CHANGELOG.md",
     "AGENTS.md",
@@ -27,6 +29,7 @@ FILES = (
 MODULES = (
     "__init__",
     "__main__",
+    "checks",
     "export",
     "faces",
     "mac",

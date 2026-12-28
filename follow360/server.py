@@ -1,11 +1,11 @@
 """Local stdio only. Keep paths under the folder chosen by the Mac owner."""
 
+import asyncio
 from pathlib import Path
 from threading import Event, Thread
 from typing import Literal
 from uuid import uuid4
 
-import cv2
 from mcp.server.fastmcp import FastMCP
 
 from . import review, subject
@@ -21,7 +21,11 @@ def serve(folder, output_folder=None):
     root = Path(folder).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Choose a media folder")
-    destination = Path(output_folder).resolve(strict=True) if output_folder else root
+    destination = (
+        Path(output_folder).expanduser().resolve(strict=True) if output_folder else root
+    )
+    if not destination.is_dir():
+        raise ValueError("Choose an existing output folder")
     server = FastMCP(
         "Follow360",
         instructions=(
@@ -71,9 +75,14 @@ def serve(folder, output_folder=None):
 
     state = {"stage": "idle"}
     cancel = Event()
+    finished = Event()
+    finished.set()
 
     def result_path(path):
-        resolved = (destination / path).resolve()
+        candidate = destination / path
+        if candidate.is_symlink():
+            raise ValueError("Choose a regular file in the export folder")
+        resolved = candidate.resolve()
         if not resolved.is_relative_to(destination):
             raise ValueError("Choose a name inside the export folder")
         return resolved
@@ -117,24 +126,30 @@ def serve(folder, output_folder=None):
         """Preview the X3 join before tracking. Custom lens geometry uses manual projection."""
         src = Source(*inputs(video, second))
         lens = Lens(front_roll, back_roll, lens_fov, radius)
-        start = max(0, round(seconds * src.fps))
-        _, images = next(src.images(start=start), (None, None))
+        start = review.frame_number(src, seconds)
+        index, images = next(src.images(start=start), (None, None))
         dest = result_path(f"preview-{uuid4().hex[:10]}.jpg")
-        if images is None or not cv2.imwrite(str(dest), preview(images, lens)):
-            raise ValueError("Check timestamp and folder permissions")
-        return str(dest)
+        if index != start:
+            raise ValueError("Cannot decode the requested preview frame")
+        return review.save(preview(images, lens), dest)["path"]
 
     @server.tool()
     def review_strip(
-        video: str, start: float = 0, interval: float = 3, count: int = 8
+        video: str,
+        start: float = 0,
+        interval: float = 3,
+        count: int = 8,
+        stabilize: bool | None = None,
+        second: str | None = None,
     ) -> dict:
-        """Save up to 16 gyro-level X3 panoramas as one local JPEG. Times in seconds."""
+        """Sample panorama rows. Keep stabilize consistent for strip, frame and reviewed export."""
         return review.review_strip(
-            Source(*inputs(video, None)),
+            Source(*inputs(video, second)),
             result_path(f"strip-{uuid4().hex}.jpg"),
             start,
             interval,
             count,
+            stabilize=stabilize,
         )
 
     @server.tool()
@@ -145,16 +160,21 @@ def serve(folder, output_folder=None):
         pitch: float | None = None,
         fov: float = 45,
         framing: Framing = "balanced",
+        mode: Literal["portrait", "landscape"] = "portrait",
+        stabilize: bool | None = None,
+        second: str | None = None,
     ) -> dict:
-        """Save a level X3 panorama or supply yaw and pitch in degrees for a portrait crop."""
+        """Save a panorama or check an angle in portrait or landscape."""
         return review.review_frame(
-            Source(*inputs(video, None)),
+            Source(*inputs(video, second)),
             result_path(f"review-{uuid4().hex}.jpg"),
             seconds,
             yaw,
             pitch,
             fov,
             framing,
+            mode=mode,
+            stabilize=stabilize,
         )
 
     @server.tool()
@@ -164,15 +184,18 @@ def serve(folder, output_folder=None):
         shots: list[list[list[float]]],
         mode: str = "portrait",
         framing: Framing = "balanced",
+        stabilize: bool | None = None,
+        second: str | None = None,
+        steady_seam: bool = False,
     ) -> dict:
-        """Render reviewed X3 shots locally. Each shot has 2+ [seconds,yaw,pitch,horizontal FOV] keys in level degrees. Read tracking_guide first.
+        """Render shots with 2+ [seconds,yaw,pitch,horizontal FOV] keys in review coordinates.
         Balanced eases tight crops and fast pans. Original bypasses both adjustments.
         """
-        src = Source(*inputs(video, None))
+        src = Source(*inputs(video, second), steady_seam=steady_seam)
         target = result_path(output)
         return launch(
             lambda update: review.export_reviewed(
-                src, target, shots, mode, update, framing=framing
+                src, target, shots, mode, update, framing=framing, stabilize=stabilize
             )
         )
 
@@ -194,6 +217,7 @@ def serve(folder, output_folder=None):
         lens_fov: float = X3_FOV,
         radius: float = 1,
         framing: Framing = "balanced",
+        steady_seam: bool = False,
     ) -> dict:
         """Follow one reference face locally. Set stabilize=true for X3 gyro and horizon leveling. Use a new MP4 name. 9:16 portrait or
         16:9 landscape. Set distant for small faces (much slower). scans per second,
@@ -231,22 +255,30 @@ def serve(folder, output_folder=None):
                 distant=distant,
                 progress=update,
                 framing=framing,
+                steady_seam=steady_seam,
             )
 
         return launch(job)
 
     @server.tool()
-    def subject_preview(video: str, start: float = 0, stabilize: bool = False) -> dict:
-        """Save a local panorama for selecting a box. Match start and stabilization on export."""
-        src = Source(*inputs(video, None))
+    def subject_preview(
+        video: str,
+        start: float = 0,
+        stabilize: bool = False,
+        shift_seam: bool = False,
+        second: str | None = None,
+    ) -> dict:
+        """Save one selection panorama. Match start, stabilize and shift_seam on export."""
+        src = Source(*inputs(video, second))
         src, rotations = subject.prepare_subject(src, stabilize)
-        image = subject.selection_frame(src, start, rotations)
+        image = subject.selection_frame(src, start, rotations, shift_seam)
         saved = review.save(image, result_path(f"selection-{uuid4().hex}.jpg"))
         return {
             **saved,
             "start": start,
             "duration": float(src.frames / src.fps),
             "stabilize": stabilize,
+            "shift_seam": shift_seam,
         }
 
     @server.tool()
@@ -259,16 +291,33 @@ def serve(folder, output_folder=None):
         mode: Literal["portrait", "landscape"] = "portrait",
         stabilize: bool = False,
         framing: Framing = "balanced",
+        shift_seam: bool = False,
+        min_fov: float = 0,
+        check_sheet: bool = False,
+        second: str | None = None,
+        steady_seam: bool = False,
     ) -> dict:
         """Track forward from [left, top, width, height] fractions of subject_preview. No reference photo. End is exclusive. Check stopped_early in export_status.
-        Balanced eases tight crops and fast pans. Original bypasses both adjustments.
+        Use check_sheet for one local JPEG. Check needs_review and review_seconds before opening it.
+        min_fov sets a minimum horizontal field of view in degrees.
         """
         subject.selection_pixels(box)
-        src = Source(*inputs(video, None))
+        src = Source(*inputs(video, second), steady_seam=steady_seam)
         target = result_path(output)
         return launch(
             lambda update: subject.export_subject(
-                src, target, box, start, end, mode, stabilize, framing, update
+                src,
+                target,
+                box,
+                start,
+                end,
+                mode,
+                stabilize,
+                framing,
+                update,
+                shift_seam=shift_seam,
+                min_fov=min_fov,
+                check_sheet=check_sheet,
             )
         )
 
@@ -277,6 +326,7 @@ def serve(folder, output_folder=None):
         if state["stage"] not in ("idle", "done", "failed", "cancelled"):
             raise ValueError("An export is running")
         cancel.clear()
+        finished.clear()
         state = {"stage": "starting"}
 
         def update(stage, n, total):
@@ -300,14 +350,27 @@ def serve(folder, output_folder=None):
                 state = {"stage": "cancelled"}
             except Exception as exc:  # noqa: BLE001 - top level error reporting
                 state = {"stage": "failed", "reason": str(exc)}
+            finally:
+                finished.set()
 
         Thread(target=worker, daemon=True).start()
         return state
 
     @server.tool()
-    def export_status() -> dict:
-        """Return progress or final result of the latest local export."""
+    async def export_status(wait_seconds: float = 0) -> dict:
+        """Wait up to 60 seconds for completion or return the current stage. No images."""
+        if not 0 <= wait_seconds <= 60:
+            raise ValueError("Choose a wait from 0 to 60 seconds")
+        if wait_seconds and not finished.is_set():
+            await asyncio.to_thread(finished.wait, wait_seconds)
         return state
+
+    @server.tool()
+    def verify_export(output: str) -> dict:
+        """Decode a completed local MP4. Return frame count, duration, size and audio presence."""
+        from .checks import verify_export as verify
+
+        return verify(result_path(output))
 
     @server.tool()
     def cancel_export() -> str:

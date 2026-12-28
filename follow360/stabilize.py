@@ -82,12 +82,23 @@ def orientation(source):
     return _motion(source)[0]
 
 
+def gyro_candidate(source):
+    """A compatible container and rate do not guarantee usable gyro samples."""
+    return (
+        source.layout == "pair"
+        and abs(float(source.fps) - 30000 / 1001) <= 0.001
+        and source.tracks[0].path.suffix.lower() == ".insv"
+    )
+
+
+def prepare_view(source, stabilize):
+    if stabilize:
+        return stabilized_source(source)
+    return source, np.broadcast_to(np.eye(3, dtype="f"), (source.frames, 3, 3))
+
+
 def _motion(source):
-    if (
-        source.layout != "pair"
-        or abs(float(source.fps) - 30000 / 1001) > 0.001
-        or not source.tracks[0].path.name.lower().endswith(".insv")
-    ):
+    if not gyro_candidate(source):
         raise ValueError("Gyro stabilization needs a paired 29.97 fps X3 recording")
     raw, ex = motion_blocks(source.tracks[0].path)
     count = source.frames

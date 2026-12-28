@@ -63,6 +63,164 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     export_subject(src, output, box)
 
+    def test_local_review_and_early_stop(self):
+        from examples.demo import generate
+        from follow360.subject import export_subject
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(SIZES, portrait=(90, 160)),
+        ):
+            path = Path(tmp) / "gaps.mp4"
+            generate(path, gaps=True)
+            dest = Path(tmp) / "new/partial.mp4"
+            src = Source(path)
+            result = export_subject(
+                src,
+                dest,
+                [0.85, 0.425, 0.08, 0.15],
+                check_sheet=True,
+                progress=lambda *_: None,
+            )
+            self.assertTrue(result["needs_review"])
+            self.assertTrue(result["stopped_early"])
+            self.assertEqual(result["tracked_until"], 2.25)
+            self.assertEqual(result["review_seconds"], [1.0, 2.25])
+            self.assertEqual(result["review_events"], 2)
+            self.assertIsNotNone(cv2.imread(result["check_sheet"]))
+            with av.open(str(dest)) as video:
+                self.assertEqual(video.streams.video[0].frames, 54)
+                self.assertFalse(video.streams.audio)
+            other = Path(tmp) / "taken.mp4"
+            other.with_suffix(".check.jpg").write_bytes(b"keep")
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                export_subject(src, other, [0.85, 0.425, 0.08, 0.15], check_sheet=True)
+            self.assertFalse(other.exists())
+            self.assertEqual(other.with_suffix(".check.jpg").read_bytes(), b"keep")
+
+    def test_bounded_review(self):
+        from follow360.checks import TrackCheck
+
+        check = TrackCheck(30)
+        for n in range(0, 6000, 60):
+            check.observe(n, 0.63)
+            check.observe(n + 1, 0.61)
+        check.observe(5998, -1)
+        report = check.plan(0, 6000, False)
+        self.assertTrue(report["needs_review"])
+        self.assertEqual(report["review_events"], 101)
+        self.assertEqual(len(report["review_seconds"]), 3)
+        self.assertIn(round(5998 / 30, 4), report["review_seconds"])
+        self.assertLessEqual(len(check.samples), 6)
+
+    def test_edge_selection_and_wide_view(self):
+        from examples.demo import generate
+        from follow360.checks import TrackCheck
+        from follow360.subject import prepare_subject, selection_frame, track
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "demo.mp4"
+            generate(path)
+            src, rotations = prepare_subject(Source(path), False)
+            original = selection_frame(src, 1.25, rotations)
+            shifted = selection_frame(src, 1.25, rotations, True)
+            np.testing.assert_array_equal(shifted, np.roll(original, 800, axis=1))
+            check = TrackCheck(src.fps)
+            box = [0.4625, 0.425, 0.08, 0.15]
+            ranges, lost = track(
+                src,
+                box,
+                1.25,
+                None,
+                "landscape",
+                rotations,
+                lambda *_: None,
+                shift_seam=True,
+                min_fov=80,
+                check=check,
+            )
+            self.assertFalse(lost)
+            a, b, curve = ranges[0]
+            self.assertFalse(check.plan(a, b, lost)["needs_review"])
+            self.assertEqual((a, b), (30, 72))
+            self.assertTrue(np.all(curve[:, 9] >= 80))
+            self.assertLess(curve[0, 8], -0.99)
+            with self.assertRaises(ValueError):
+                track(
+                    src, box, 0, 1, "portrait", rotations, print, min_fov=float("nan")
+                )
+
+    def test_review_stitched_and_non_gyro(self):
+        from examples.demo import generate
+        from follow360.review import export_reviewed, review_frame, review_strip
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(SIZES, landscape=(160, 90)),
+        ):
+            root = Path(tmp)
+            generate(root / "demo.mp4")
+            src = Source(root / "demo.mp4")
+            result = review_strip(src, root / "s.jpg", interval=1, count=3)
+            self.assertFalse(result["stabilized"])
+            self.assertEqual(result["row_seconds"], [0, 1, 2])
+            self.assertFalse(result["proxy"])
+            crop = review_frame(src, root / "view.jpg", 0, 140, 0, 60, mode="landscape")
+            self.assertEqual((crop["width"], crop["height"]), (1280, 720))
+            with self.assertRaisesRegex(ValueError, "gyro|Gyro"):
+                review_frame(src, root / "invalid.jpg", 0, stabilize=True)
+            shots = [[[0, 140, 0, 60], [1, 173, 0, 60]]]
+            out = export_reviewed(
+                src, root / "cuts/landscape.mp4", shots, "landscape", lambda *_: None
+            )
+            self.assertFalse(out["stabilized"])
+            with av.open(out["output"]) as f:
+                self.assertEqual(f.streams.video[0].frames, 25)
+
+    def test_source_zip_includes_workflow_only(self):
+        from zipfile import ZipFile
+
+        from share import package
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            ZipFile(package(Path(tmp) / "test.zip")) as archive,
+        ):
+            names = {name.removeprefix("Follow360/") for name in archive.namelist()}
+            for required in (
+                "GUIDE.md",
+                "examples/demo.py",
+                "follow360/checks.py",
+                ".agents/skills/follow360-tracking/SKILL.md",
+                "AGENTS.md",
+            ):
+                self.assertIn(required, names)
+            self.assertNotIn("subject.local.md", names)
+            self.assertNotIn("mcp-config.json", names)
+            for name in names:
+                self.assertNotIn(
+                    Path(name).suffix.lower(),
+                    {".mp4", ".insv", ".jpg", ".onnx", ".npz", ".mov", ".lrv"},
+                )
+
+    def test_publish_without_overwrite(self):
+        from follow360.export import publish_video
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest = Path(tmp) / "render", Path(tmp) / "saved"
+            src.write_bytes(b"new")
+            dest.write_bytes(b"original")
+            with self.assertRaises(FileExistsError):
+                publish_video(src, dest)
+            self.assertEqual(dest.read_bytes(), b"original")
+            with patch.object(Path, "hardlink_to", side_effect=OSError):
+                new = Path(tmp) / "external"
+                publish_video(src, new)
+                self.assertEqual(new.read_bytes(), b"new")
+                with self.assertRaises(FileExistsError):
+                    publish_video(src, dest)
+            self.assertEqual(dest.read_bytes(), b"original")
+
     def test_subject_box(self):
         from follow360.subject import selection_pixels
 
@@ -215,7 +373,7 @@ class Tests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch(
-                "follow360.review.stabilized_source", return_value=(source, [np.eye(3)])
+                "follow360.review.review_view", return_value=(source, [np.eye(3)], True)
             ),
         ):
             for framing in ("balanced", "original"):
@@ -511,6 +669,46 @@ class Tests(unittest.TestCase):
         # A narrow taper on the full offset used to stretch by over 19%.
         self.assertLess(np.max(np.abs(np.diff(offset))), 0.06)
 
+    def test_steady_seam_handles_missing_evidence(self):
+        from follow360.stitch import SECTORS, smooth_matches
+
+        quality = np.ones(SECTORS)
+        shifts = np.tile([-12.0, 5.0], (SECTORS, 1))
+        first = smooth_matches(shifts, quality)
+        np.testing.assert_array_equal(
+            first, smooth_matches(shifts, quality, steady=True)
+        )
+        prior = first.copy()
+        prior[30:40, 0] += 6
+        weak = quality * (np.arange(SECTORS) < 4)
+        old = smooth_matches(shifts, weak, prior)
+        stable = smooth_matches(shifts, weak, prior, steady=True)
+        np.testing.assert_allclose(stable[:, 3:5], first[:, 3:5], atol=1e-5)
+        self.assertLess(
+            abs(stable[35, 0] - prior[35, 0]), abs(old[35, 0] - prior[35, 0])
+        )
+        for _ in range(30):
+            stable = smooth_matches(shifts, weak, stable, steady=True)
+        self.assertLess(abs(stable[35, 0] - first[35, 0]), 0.05)
+        changed = smooth_matches(-shifts, quality, stable, steady=True)
+        np.testing.assert_allclose(changed[:, :2], -shifts, atol=0.2)
+
+    def test_stitch_opt_in_and_video_verification(self):
+        from examples.demo import generate
+        from follow360.checks import verify_export
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "video.mp4"
+            generate(path)
+            with self.assertRaisesRegex(ValueError, "original lens"):
+                Source(path, steady_seam=True)
+            result = verify_export(path)
+            self.assertEqual(result["frames"], 72)
+            self.assertEqual(result["seconds"], 3)
+            self.assertFalse(result["audio"])
+            with self.assertRaisesRegex(ValueError, "completed MP4"):
+                verify_export(Path(tmp) / "missing.mp4")
+
     def test_stitch_damps_noise_and_follows_large_changes(self):
         from follow360.stitch import SECTORS, smooth_matches, stabilize_offsets
 
@@ -680,6 +878,11 @@ class Tests(unittest.TestCase):
                     if path == front:
                         out.mux(a.encode())
             self.assertEqual(Source(back).audio, front.resolve())
+            self.assertEqual(Source(back, front).tracks[0].path, front.resolve())
+            other = back.with_name("VID_t_10_002.insv")
+            other.touch()
+            with self.assertRaisesRegex(ValueError, "same recording"):
+                Source(front, other)
             dest = Path(folder) / "cut.mp4"
             with (
                 patch("follow360.export.Matcher") as fake,
@@ -689,6 +892,9 @@ class Tests(unittest.TestCase):
                 fake.return_value.best.side_effect = [hit] * 4 + [None] * 5 + [hit] * 4
                 result = export(front, "unused", dest, Lens(), scans=4, gap=0)
                 self.assertEqual(result["cuts_seconds"], [[0, 1], [2, 3]])
+                from follow360.checks import verify_export
+
+                self.assertTrue(verify_export(dest)["audio"])
                 with av.open(str(dest)) as c:
                     self.assertEqual(c.streams.video[0].frames, 8)
                     samples = np.concatenate(

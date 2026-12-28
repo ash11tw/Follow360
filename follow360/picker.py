@@ -15,13 +15,15 @@ def select_box(source, stabilize):
         raise RuntimeError(
             "Install Tk for your Python (Homebrew python-tk@3.12) or use the track command."
         ) from exc
+    if source.frames < 2:
+        raise ValueError("Choose a video with at least two frames")
     source, rotations = prepare_subject(source, stabilize)
     root = tk.Tk()
     root.title("Follow360  ·  Select a subject")
     root.resizable(False, False)
     root.configure(bg="#111b25")
     width = min(
-        1280, root.winfo_screenwidth() - 100, 2 * (root.winfo_screenheight() - 280)
+        1280, root.winfo_screenwidth() - 100, 2 * (root.winfo_screenheight() - 330)
     )
     width = max(540, width // 2 * 2)
     height = width // 2
@@ -30,6 +32,9 @@ def select_box(source, stabilize):
     status = tk.StringVar()
     time_text = tk.StringVar()
     end_text = tk.StringVar(value="")
+    shifted = tk.BooleanVar(value=False)
+    checks = tk.BooleanVar(value=True)
+    minimum = tk.StringVar(value="0")
     state = {}
     result = []
     tk.Label(
@@ -56,7 +61,7 @@ def select_box(source, stabilize):
         start = float(frame.get() / source.fps)
         time_text.set(f"Start  {start:.2f} s")
         try:
-            pano = selection_frame(source, start, rotations)
+            pano = selection_frame(source, start, rotations, shifted.get())
             small = cv2.resize(pano, (width, height), interpolation=cv2.INTER_AREA)
             png = cv2.imencode(".png", small)[1]
             state["image"] = tk.PhotoImage(data=base64.b64encode(png))
@@ -95,6 +100,9 @@ def select_box(source, stabilize):
             if "box" not in state:
                 raise ValueError("Draw a box on the preview first.")
             selection_pixels(state["box"])
+            min_fov = float(minimum.get())
+            if not 0 <= min_fov <= 120:
+                raise ValueError("Minimum horizontal view must be 0–120 degrees.")
             end = float(end_text.get()) if end_text.get().strip() else duration
             if (
                 not state["start"] < end <= duration
@@ -106,12 +114,31 @@ def select_box(source, stabilize):
         except ValueError as error:
             status.set(str(error))
             return
-        result.append((state["box"], state["start"], end))
+        result.append(
+            {
+                "box": state["box"],
+                "start": state["start"],
+                "end": end,
+                "shift_seam": shifted.get(),
+                "min_fov": min_fov,
+                "check_sheet": checks.get(),
+            }
+        )
         root.destroy()
 
     canvas.bind("<ButtonPress-1>", begin)
     canvas.bind("<B1-Motion>", drag)
     canvas.bind("<ButtonRelease-1>", drag)
+    options = ttk.Frame(root)
+    options.pack(fill="x")
+    ttk.Checkbutton(
+        options, text="Move seam to center", variable=shifted, command=load
+    ).pack(side="left", padx=8, pady=5)
+    ttk.Checkbutton(options, text="Save check JPG", variable=checks).pack(
+        side="left", padx=8
+    )
+    ttk.Label(options, text="Min view ° (0 = auto)").pack(side="left", padx=4)
+    ttk.Entry(options, textvariable=minimum, width=4).pack(side="left", padx=4)
     bar = tk.Frame(root, bg="#111b25")
     bar.pack(fill="x", padx=16, pady=(10, 0))
 

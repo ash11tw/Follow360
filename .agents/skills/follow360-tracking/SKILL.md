@@ -1,36 +1,18 @@
 ---
 name: follow360-tracking
-description: Track a user-selected person, pet, vehicle or other visible subject in Insta360 X3 or stitched 360 video with Follow360. Use for selection, reference faces, reviewed keyframes, reframing, stabilization and export.
+description: Use local Follow360 tracking, stabilization and export for a selected person or object in 360 video. Reserve AI for occasional decisions about selection, identity and framing.
 ---
 
-# Follow360 subject tracking
+# Follow360 operating instructions
 
-## Confirm the target
+**Run the video pipeline locally.** Read this once per task. Keep full videos, frame loops, dense tracks and progress logs out of model context. No AI service or API key is required. CLI and local MCP are alternatives. Use one.
 
-Use the subject and time range specified by the user. Ask for a point, box, short description or distinguishing cue if there are several possible matches. Avoid assumptions about appearance, activity or clothing. Only use a local subject profile when explicitly requested. In MCP, `tracking_guide(use_local_profile=true)` shares this file with the requesting client. A project-aware assistant can read `subject.local.md` locally.
+1. Confirm the requested subject and range. Use the supplied box or one clear preview. Ask for a cue only if the choice is ambiguous. Never assume an outfit or identity. Use a saved profile only on explicit request. MCP `tracking_guide(use_local_profile=true)` shares up to 4,000 characters of private notes with its client.
+2. Find the source with `list_recordings` or `list_media` if necessary. Preserve originals, select a fresh output name and keep both X3 lenses together. Enable gyro stabilization for supported 29.97 fps X3 pairs with motion data. Stitched 2:1 panoramas keep their existing orientation.
+3. Use `subject_preview` then `start_subject_export` with the same video, start, stabilize and shift_seam settings. Box = [left / width, top / height, box width / width, box height / height] on that preview. Pick a textured area within one subject. If split across the panorama edges, shift the seam on both calls. Use Balanced framing unless asked otherwise. Increase min_fov for more context. End is exclusive.
+4. Request `check_sheet=true`. Wait with `export_status(wait_seconds=20)` until done, failed or cancelled. Allow for the client's timeout. CLI equivalent is `track --check-sheet --quiet` with the required file and box arguments. Never call an AI per frame.
+5. Read `stopped_early`, `tracked_until`, `needs_review`, `review_events` and `review_seconds`. Run CLI `verify` or MCP `verify_export` locally for timing, dimensions and audio presence. When visual confirmation matters, inspect the one local check sheet first. Scores measure appearance, not identity. Even a clean result can drift.
+6. For uncertainty, inspect only the relevant source seconds with `review_strip` or `review_frame`. Check continuity before and after obstructions. If confident, reselect at a clear frame or use `start_reviewed_export` with sparse [seconds, yaw, pitch, horizontal FOV] keys. Keep the same stabilization and use unshifted review coordinates. Split unresolved gaps or ask the user for a decision. Never guess a replacement from color alone.
+7. Report the local path, verified coverage and any uncertainty. Never describe a partial result as complete. Keep footage private unless authorized to share.
 
-Use `list_recordings` for paired X3 recordings sorted by camera timestamp or `list_media` for other sources. Keep 00 and 10 originals together. Never edit the source. Prefer local analysis and a few visual checks at ambiguous moments. Avoid sending an entire recording to an AI service.
-
-## Check the stitch first
-
-Use the original paired lenses. Follow360 aligns the overlap and measures local brightness and tint before the tracker sees the frame. Use the built-in correction for paired X3 footage. Check exposure with corresponding low-detail regions on both sides of the join. Avoid widening the detail blend to hide a brightness step, since that can create a double outline. Check a lens crossing and a direction reversal in a continuous preview before correcting a track. Consecutive frames smooth the lens alignment. Seeking to individual frames resets that history. Measure changes in local scale through the turn to distinguish stretching from movement of the virtual camera. A double outline with the subject still centered can indicate a stitch problem. Already-stitched panoramas skip lens alignment. The automatic X3 geometry uses 191° with a symmetric radial profile. To check for scale changes, measure how nearby background features move relative to one another during turns. Check separate shots, including turns with no visible join. Keep the same profile throughout the recording. Keep lens options consistent between camera preview and face export. Manual rotations, radius or field of view bypass automatic correction.
-
-## Choose the workflow
-
-- **Any visible subject.** Start where the target is distinct. Use `subject_preview(video,start,stabilize)` and select a textured, stable area within one subject. Avoid surrounding objects and background. Divide left and width by preview width, top and height by preview height. Pass those four fractions as `box=[left,top,width,height]` to `start_subject_export`. Keep the same start and stabilization settings. Set an exclusive end time if needed. The tracker searches forward, including across the 360° seam. A weak match can cause drift or an early stop. Check `stopped_early` and `tracked_until`. For another pass, select a new starting frame.
-- **Recognizable face.** Use `start_export` with a clear single-face photo and permission to process it. Choose distant search for small visible faces. Fast mode uses an optional matching 11 LRV proxy. A covered face may require box selection.
-- **Hard cases.** On paired 29.97 fps X3 footage with valid motion data, use `review_strip` for a sequence of level panoramas and `review_frame` for original-resolution checks. Look on both sides of occlusions and crossings. Verify the same subject and trajectory. Split shots at uncertain gaps. Never assume a match from color alone.
-
-## Reviewed camera paths
-
-On a level panorama, yaw = 360 × (x / width − 0.5) and pitch = 180 × (0.5 − y / (height − 1)). For a strip use the coordinates within a single row. The camera-space stitch preview uses a different coordinate system.
-
-Supply `start_reviewed_export` with one list per shot. Each row is [source seconds, yaw degrees, pitch degrees, horizontal field of view degrees]. Use two or more distinct frames per shot in increasing time order. Endpoints are inclusive. Add keyframes near turns, scale changes or seam crossings. Use the requested field of view when writing keyframes, since Balanced adjusts it once during rendering.
-
-## Export and verify
-
-Choose the requested aspect ratio. Default to a balanced portrait edit with original camera sound. Keep room around the subject and avoid over-enlarging distant targets. Balanced automatically eases quick changes in heading, tilt and zoom inside each shot. If the ground appears to roll on a fast turn, compare continuous exports in Balanced and Original. Measure the pan in level coordinates before applying the sensor rotations. Check that the subject remains in frame and that the top or bottom edge stays clear of the poles where possible. A stationary blurry area in one source lens may be an obstruction. Use Original to bypass turn easing and the zoom adjustment. Enable stabilization on supported X3 pairs. The default geometry corrects for the timing of each sensor row. When investigating shake, check background features across the whole turn at normal speed. Compare the same framing with and without gyro correction, and distinguish whole-view motion from a local join error. Stitched 2:1 panoramas use their existing orientation.
-
-Choose a new MP4 filename. Keep the MCP session running and poll `export_status`. The server returns paths and metadata. Inspect the local video near the beginning, middle, end and any crossings. Verify dimensions, duration, sound and tracking. State any uncertainty or early stop and give the user a clickable file link.
-
-For the Mac picker, CLI and Python equivalents, see README.md.
+For optional face matching with a permitted single-face reference, use `start_export`. Standard stitch is the default. Compare `steady_seam=true` only on continuous original X3 exports if ripple is visible. See GUIDE.md for recovery, coordinate conversion and recording limits.

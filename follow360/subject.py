@@ -1,35 +1,32 @@
 """Follow a user-selected patch through a 360 video, with no class restrictions."""
 
-from pathlib import Path
-
 import cv2
 import numpy as np
 
+from .checks import TrackCheck
+from .export import new_video_path
 from .projection import draw, preview, projection
 from .review import LENS, camera_ranges, frame_number, render_ranges
-from .stabilize import orientation, stabilized_source
+from .stabilize import prepare_view
 
 WIDTH, HEIGHT = 1600, 800
 
 
 def attitudes(source, stabilize):
-    if stabilize:
-        return orientation(source)
-    return np.broadcast_to(np.eye(3, dtype="f"), (source.frames, 3, 3))
+    return prepare_view(source, stabilize)[1]
 
 
 def prepare_subject(source, stabilize):
-    if stabilize:
-        return stabilized_source(source)
-    return source, attitudes(source, False)
+    return prepare_view(source, stabilize)
 
 
-def selection_frame(source, start, rotations):
+def selection_frame(source, start, rotations, shift_seam=False):
     n = frame_number(source, start)
     index, images = next(source.images(start=n, small=True), (None, None))
     if index != n:
         raise ValueError("Cannot decode the requested starting frame")
-    return preview(images, LENS, WIDTH, rotations[n])
+    pano = preview(images, LENS, WIDTH, rotations[n])
+    return np.roll(pano, WIDTH // 2, axis=1) if shift_seam else pano
 
 
 def selection_pixels(box):
@@ -65,8 +62,12 @@ def patch(images, rotation, x, y, w, h):
 class Subject:
     """Match both a fixed anchor and a slowly updated appearance near the predicted position."""
 
-    def __init__(self, images, rotation, box):
+    def __init__(self, images, rotation, box, shift_seam=False):
         x, y, w, h = selection_pixels(box)
+        if shift_seam:
+            # The preview was rolled by exactly half its width. patch wraps x.
+            x = (x + WIDTH // 2) % WIDTH
+        self.similarity = 1.0
         self.center = np.array([x + w / 2, y + h / 2])
         self.size = np.array([w, h])
         self.velocity = np.zeros(2)
@@ -120,6 +121,7 @@ class Subject:
             # A partially obscured target can still match the adaptive patch.
             # Check against the first view before extending the track.
             if anchor_score >= 0.57:
+                self.similarity = float(min(quality, anchor_score))
                 self.velocity = 0.55 * self.velocity + 0.45 * (center - self.center) / (
                     1 + self.misses
                 )
@@ -145,8 +147,23 @@ class Subject:
         return [float(n / fps), (x % WIDTH / WIDTH - 0.5) * 360, pitch, float(fov)]
 
 
-def track(source, box, start, end, mode, rotations, progress, framing="balanced"):
+def track(
+    source,
+    box,
+    start,
+    end,
+    mode,
+    rotations,
+    progress,
+    framing="balanced",
+    *,
+    shift_seam=False,
+    check=None,
+    min_fov=0,
+):
     selection_pixels(box)
+    if not 0 <= min_fov <= 120:
+        raise ValueError("Minimum horizontal view must be between 0 and 120 degrees")
     a = frame_number(source, start)
     duration = float(source.frames / source.fps)
     if end is None:
@@ -160,19 +177,29 @@ def track(source, box, start, end, mode, rotations, progress, framing="balanced"
     for n, images in source.images(start=a, stop=b, small=True):
         progress("tracking", n - a + 1, b - a)
         if n == a:
-            subject = Subject(images, rotations[n], box)
+            subject = Subject(images, rotations[n], box, shift_seam)
         elif not keys:
             raise ValueError("Starting frame missing")
         elif not subject.update(images, rotations[n]):
+            if check is not None:
+                check.observe(n, -1)
             if subject.misses >= max(1, round(0.2 * float(source.fps))):
                 break
             continue
-        keys.append(subject.keyframe(n, source.fps, mode))
+        if check is not None:
+            check.observe(n, subject.similarity)
+        key = subject.keyframe(n, source.fps, mode)
+        key[3] = max(key[3], min_fov)
+        keys.append(key)
     if len(keys) < 2:
         raise ValueError(
             "Lost the selection immediately. Try a clearer frame or tighter box."
         )
     ranges = camera_ranges(source, [keys], rotations, mode, framing)
+    # Turn easing may briefly tighten the crop. Honor the user’s lower bound.
+    if min_fov:
+        camera = ranges[0][2]
+        camera[:, 9] = np.maximum(camera[:, 9], min_fov)
     return ranges, ranges[0][1] < b
 
 
@@ -186,16 +213,53 @@ def export_subject(
     stabilize=False,
     framing="balanced",
     progress=print,
+    *,
+    shift_seam=False,
+    min_fov=0,
+    check_sheet=False,
 ):
     """Track forward from a selection. The end time is exclusive."""
     selection_pixels(box)
-    if Path(output).exists() or Path(output).suffix.lower() != ".mp4":
-        raise ValueError("Choose a new MP4 filename")
+    output = new_video_path(output)
+    check_path = output.with_suffix(".check.jpg")
+    if check_sheet and (check_path.exists() or check_path.is_symlink()):
+        raise ValueError("Check sheet already exists. Choose a new output name.")
     if mode not in ("portrait", "landscape") or framing not in ("balanced", "original"):
         raise ValueError("Invalid output mode or framing")
     progress("preparing", 0, source.frames)
     source, rotations = prepare_subject(source, stabilize)
-    ranges, lost = track(source, box, start, end, mode, rotations, progress, framing)
-    result = render_ranges(source, output, ranges, mode, progress, framing, stabilize)
+    check = TrackCheck(source.fps)
+    ranges, lost = track(
+        source,
+        box,
+        start,
+        end,
+        mode,
+        rotations,
+        progress,
+        framing,
+        shift_seam=shift_seam,
+        check=check,
+        min_fov=min_fov,
+    )
+    a, b, _ = ranges[0]
+    summary = check.plan(a, b, lost)
+    result = render_ranges(
+        source,
+        output,
+        ranges,
+        mode,
+        progress,
+        framing,
+        stabilize,
+        capture=check.capture if check_sheet else None,
+    )
+    result.update(summary)
+    if check_sheet:
+        try:
+            result["check_sheet"] = check.save(check_path)
+        except (OSError, ValueError, cv2.error) as error:
+            # The completed MP4 is usable even if the optional JPEG failed.
+            result["check_warning"] = str(error)
     result.update(stopped_early=lost, tracked_until=result["cuts_seconds"][0][1])
     return result

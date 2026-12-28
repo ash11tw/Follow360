@@ -4,13 +4,17 @@
 
 Experimental macOS project for Insta360 X3 pairs and stitched 2:1 panoramas. This independent project has no affiliation with Insta360. No footage, personal subject profile or downloaded model weights are included.
 
+**[Read the step-by-step user guide](GUIDE.md)** · [Try a practice clip](GUIDE.md#try-it-without-a-camera) · [Instructions for AI assistants](.agents/skills/follow360-tracking/SKILL.md)
+
+Follow360 runs the video pipeline locally without language-model calls. An assistant can make occasional decisions about selection, ambiguous crossings or framing. Request a small check sheet and read the tracking summary before asking a model to inspect anything. The [guide](GUIDE.md#use-an-ai-assistant-sparingly) explains how to do this from the picker, CLI and MCP.
+
 ## Choose a workflow
 
 | Goal | Start here | What you need |
 | --- | --- | --- |
 | Follow a visible person or object | [Box selection](#select-a-subject) | A clear view of one distinctive area |
 | Find a person by face | Match a reference face | A sharp photo of a single face and permission to process it |
-| Correct a tricky path or edit several shots | [Reviewed tracking](#reviewed-tracking) | Paired 29.97 fps X3 footage with motion data and at least two positions per shot |
+| Correct a tricky path or edit several shots | [Reviewed tracking](#reviewed-tracking) | A supported 360° source and at least two positions per shot |
 | Use an AI assistant | [AI and MCP](#ai-and-mcp) | A project-aware assistant or a local MCP client |
 
 ## Quick start on a Mac
@@ -37,6 +41,8 @@ The timing constants are estimates for the tested recording mode. Firmware, lens
 
 The Mac app, CLI and MCP tools automatically align paired X3 lenses before selection, tracking and export. Follow360 measures corresponding features around the lens overlap, adjusts the join for nearby objects and balances the two views using matching colors. It computes the stitch in camera coordinates. Stabilization and framing then sample those coordinates directly from the source pixels, so there is no intermediate panorama encode. A 2:1 video that is already stitched skips this step.
 
+The default **Standard** alignment is unchanged. **Steady seam (experimental)** uses the prior calibration when only a few features match and lets unsupported local offsets decay gradually. Use `--steady-seam` during an X3 export or `steady_seam=true` in an MCP export. Compare the same continuous shot both ways. Some turns can still ripple, and close objects can leave a trailing edge. See [the comparison procedure](GUIDE.md#check-a-ripple-or-a-moving-seam).
+
 The default X3 projection uses a smooth, symmetric lens profile. It accounts for changes in magnification from the center to the edge of either fisheye. This can reduce the ripple visible when the camera turns, even before the join enters the frame. The profile was estimated from motion in real footage. It is an approximation and has not been checked on every X3 or lens accessory. It applies to box selection, face search, tracking and rendering. Stitched panoramas and custom lens geometry bypass the profile.
 
 When the view swings across a lens boundary, a short transition can make objects stretch and shrink. Follow360 spreads the lens calibration over a wider angle and keeps adjustments for nearby objects close to the join. It smooths small changes between consecutive frames in camera coordinates. Each new shot or seek starts with fresh measurements.
@@ -50,7 +56,7 @@ The default field of view for each lens is 191°. To reproduce the previous face
 1. Open **Follow360.command** and choose **Select a person or object**. Choose stabilization when available, the output shape and framing.
 2. Move the slider to a frame where the subject is clearly visible. Drag a snug box around a distinctive, textured part of it. Redraw to correct the selection. Moving the slider resets the box.
 3. Optionally set **End** in seconds from the start of the recording. Click **Use selection** and pick a new MP4 name. Keep Terminal open while the program tracks and renders.
-4. Check the result. Tracking proceeds forward from your chosen frame, including across the panorama seam. If tracking stops early, pick another clear frame to start a new clip.
+4. Check the result and optional check JPG. The sheet shows up to six frames, including weak matches and gaps. See [how to read the result](GUIDE.md#read-the-result). Tracking proceeds forward from your chosen frame, including across the panorama seam. If tracking stops early, pick another clear frame to start a new clip.
 
 Follow360 compares the original patch with nearby candidates and updates its appearance and size over time. This is visual matching. Similar objects, rapid motion, occlusion, rotation and changes in lighting can lead to drift or early termination. The program can bridge brief misses. It stops after sustained weak matches and reports the last tracked time. It cannot reliably recognize the same object after it leaves the scene.
 
@@ -72,7 +78,7 @@ For manual keyframes, keep the requested angle as your input. The portrait `revi
 
 For fast action or occlusions, confirm the subject in clear frames and follow its path in both directions. Check crossings and split the shot if identity becomes uncertain.
 
-The review tools use a gyro-level panorama. Mark the center of the subject in several frames. A keyframe contains **source seconds, yaw, pitch and horizontal field of view**. All angles are degrees. At panorama pixel (x, y), yaw is `360 * (x / width - 0.5)` and pitch is `180 * (0.5 - y / (height - 1))`. Use the individual panorama dimensions for each row of a strip.
+Review uses a gyro-level panorama for paired 29.97 fps X3 inputs by default. Stitched panoramas keep their orientation. If gyro data is unusable, specify `stabilize=False` on every review and export call. The CLI has [strip, frame and reviewed commands](GUIDE.md#direct-a-difficult-shot). Mark the center of the subject in several frames. A keyframe contains **source seconds, yaw, pitch and horizontal field of view**. All angles are degrees. At panorama pixel (x, y), yaw is `360 * (x / width - 0.5)` and pitch is `180 * (0.5 - y / (height - 1))`. Use the individual panorama dimensions for each row of a strip.
 
 Run this example with the project Python. Replace the example filename and positions with measurements from your footage. The values below demonstrate a one-second shot.
 
@@ -108,7 +114,7 @@ For a local stdio MCP client, merge the `follow360` entry from the generated `mc
 | `review_strip`, `review_frame`, `start_reviewed_export` | Scout, check positions and render a level camera path |
 | `stitch_preview`, `start_export` | Preview the camera-space stitch and run the reference-face workflow |
 | `subject_preview`, `start_subject_export` | Choose and follow a person or object from a bounding box |
-| `export_status`, `cancel_export` | Monitor or stop the active job |
+| `export_status`, `cancel_export`, `verify_export` | Wait for a summary, stop the active job or decode a finished MP4 locally |
 
 Keep the client and server running through export. Only one export runs at a time. Review tools save JPEGs locally and return paths. The assistant needs local file access to inspect them. The camera-space stitch preview uses different coordinates from the level tracking tools.
 
@@ -118,10 +124,11 @@ Save a preview, measure a box on that specific image, then export. The four box 
 
 ```sh
 .venv/bin/python -m follow360 selection panorama.mp4 select.jpg --start 12
-.venv/bin/python -m follow360 track panorama.mp4 subject.mp4 --start 12 --end 28 --box 0.4 0.4 0.1 0.15
+.venv/bin/python -m follow360 track panorama.mp4 subject.mp4 --start 12 --end 28 --box 0.4 0.4 0.1 0.15 --check-sheet --quiet
+.venv/bin/python -m follow360 verify subject.mp4
 ```
 
-MCP uses the same box format with `subject_preview` and `start_subject_export`. For X3 gyro support add `--stabilize` to both CLI commands, or set `stabilize=true` on both MCP tools. The tracker follows one selection at a time. The preview must show your selection in one piece. Use a later start frame if it straddles the seam.
+MCP uses the same box format with `subject_preview` and `start_subject_export`. For X3 gyro support add `--stabilize` to both CLI commands, or set `stabilize=true` on both MCP tools. The tracker follows one selection at a time. If a target straddles the panorama edges, add `--shift-seam` to both commands and remeasure the box. Set `--min-fov 65` for a wider minimum horizontal view. The picker has equivalent controls.
 
 ### Reference-face commands
 

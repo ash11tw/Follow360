@@ -43,8 +43,11 @@ def streams(path):
         return sorted(videos, key=lambda t: -t.w * t.h), bool(file.streams.audio)
 
 
+LENS_NAME = re.compile(r"(.+_)(00|10)(_\d+\.insv)", re.IGNORECASE)
+
+
 def pair(path):
-    m = re.fullmatch(r"(.+_)(00|10)(_\d+\.insv)", path.name, re.IGNORECASE)
+    m = LENS_NAME.fullmatch(path.name)
     if not m:
         return None
     name = m[1] + ("10" if m[2] == "00" else "00") + m[3]
@@ -54,15 +57,27 @@ def pair(path):
 
 class Source:
     row_motion = None
+    steady_seam = False
 
-    def __init__(self, video, second=None):
+    def __init__(self, video, second=None, *, steady_seam=False):
         video = Path(video).expanduser().resolve(strict=True)
+        second = (
+            Path(second).expanduser().resolve(strict=True) if second else pair(video)
+        )
         if second:
-            second = Path(second).expanduser().resolve(strict=True)
-        else:
-            second = pair(video)
-            if second and "_10_" in video.stem[-9:]:
-                video, second = second, video
+            # Canonical lens order also selects the correct gyro and audio source.
+            left = LENS_NAME.fullmatch(video.name)
+            right = LENS_NAME.fullmatch(second.name)
+            if left and right:
+                if (left[1].lower(), left[3].lower()) != (
+                    right[1].lower(),
+                    right[3].lower(),
+                ) or left[2] == right[2]:
+                    raise ValueError(
+                        "Choose 00 and 10 lenses from the same recording and chapter"
+                    )
+                if left[2] == "10":
+                    video, second = second, video
         tracks, sound = streams(video)
         a = tracks[0]
         self.audio = video if sound else None
@@ -95,12 +110,24 @@ class Source:
             self.layout = "pair"
         elif abs(a.w / a.h - 2) < 0.02:
             self.layout = "packed" if video.suffix.lower() == ".insv" else "panorama"
+        elif video.suffix.lower() == ".insv" or abs(a.w / a.h - 1) <= 0.05:
+            raise ValueError(
+                "Missing second lens. Keep the original 00 and 10 INSV files together."
+            )
         else:
             raise ValueError(
-                "Missing second lens. Put both 00 and 10 INSV files together or specify second."
+                f"Found {a.w}x{a.h}. Choose a stitched 2:1 equirectangular video "
+                "or an X3 lens pair. A flat camera export has no 360° view."
             )
+        if steady_seam and self.layout == "panorama":
+            raise ValueError("Steady seam requires original lens images")
+        self.steady_seam = steady_seam
         self.fps = a.fps.limit_denominator(100000)
         self.frames = min(t.frames for t in self.tracks)
+        if self.frames <= 0:
+            raise ValueError(
+                "Unknown video length. Export a constant-rate 2:1 MP4 first."
+            )
         self.start = a.start
 
     def images(self, step=1, small=False, start=0, stop=None):
@@ -121,7 +148,7 @@ class Source:
                     mid = im.shape[1] // 2
                     images = [im[:, :mid], im[:, mid:]]
                 if len(images) == 2:
-                    images = StitchedPair(images, previous)
+                    images = StitchedPair(images, previous, steady=self.steady_seam)
                     if self.row_motion is not None:
                         images.row_motion = self.row_motion[n]
                     if step == 1:
@@ -183,6 +210,7 @@ def camera_proxy(source):
         )
     proxy.layout = "packed"
     proxy.row_motion = source.row_motion
+    proxy.steady_seam = source.steady_seam
     return proxy
 
 

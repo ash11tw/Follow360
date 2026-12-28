@@ -1,6 +1,7 @@
 """Render frame-accurate cuts with one continuous AAC encoder."""
 
 import itertools
+import shutil
 import tempfile
 from fractions import Fraction
 from pathlib import Path
@@ -10,7 +11,7 @@ import cv2
 import numpy as np
 
 from .faces import Matcher
-from .projection import View, angles, search_views, unit
+from .projection import Lens, View, angles, search_views, unit
 from .source import Source, camera_proxy
 from .turns import ease_turns, framed_fov
 
@@ -160,6 +161,7 @@ def render(
     sources=None,
     lut=None,
     framing="balanced",
+    capture=None,
 ):
     if sources is not None and any(
         src.fps != source.fps or bool(src.audio) != bool(source.audio)
@@ -219,6 +221,8 @@ def render(
                 ).image
                 if lut is not None:
                     image = cv2.LUT(image, lut)
+                if capture is not None:
+                    capture(n, image)
                 frame = av.VideoFrame.from_ndarray(image, format="bgr24")
                 frame.pts, frame.time_base = count, 1 / source.fps
                 out.mux(video.encode(frame))
@@ -242,6 +246,30 @@ def render(
             out.mux(audio.encode())
 
 
+def new_video_path(output):
+    dest = Path(output).expanduser()
+    if dest.suffix.lower() != ".mp4" or dest.is_symlink() or dest.exists():
+        raise ValueError("Choose a new .mp4 output path")
+    return dest
+
+
+def publish_video(path, dest):
+    """Install a completed export without replacing a file created during rendering."""
+    try:
+        dest.hardlink_to(path)
+    except FileExistsError:
+        raise
+    except OSError:
+        # Some external drives (e.g. exFAT) cannot create hard links.
+        with path.open("rb") as src, dest.open("xb") as out:
+            try:
+                shutil.copyfileobj(src, out)
+                out.flush()
+            except OSError:
+                dest.unlink(missing_ok=True)
+                raise
+
+
 def export(
     video,
     photo,
@@ -257,10 +285,10 @@ def export(
     progress=lambda *args: None,
     stabilize=False,
     framing="balanced",
+    *,
+    steady_seam=False,
 ):
-    dest = Path(output).expanduser()
-    if dest.suffix.lower() != ".mp4" or dest.exists():
-        raise ValueError("Choose a new .mp4 output path")
+    dest = new_video_path(output)
     if mode not in SIZES or not (
         0.2 <= threshold <= 1 and 1 <= scans <= 30 and 0 <= gap <= 5
     ):
@@ -269,7 +297,9 @@ def export(
         )
     if framing not in ("balanced", "original"):
         raise ValueError("Choose balanced or original framing")
-    source = Source(video, second)
+    if steady_seam and lens != Lens():
+        raise ValueError("Steady seam requires default lens geometry")
+    source = Source(video, second, steady_seam=steady_seam)
     if fast and distant:
         raise ValueError("Select fast or distant, not both")
     attitude = None
@@ -329,14 +359,14 @@ def export(
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / "cut.mp4"
         render(source, lens, ranges, path, mode, progress, framing=framing)
-        if dest.exists():
-            raise FileExistsError(str(dest))
-        path.rename(dest)
+        progress("finishing", 1, 1)
+        publish_video(path, dest)
     return {
         "output": str(dest),
         "audio": bool(source.audio),
         "size": SIZES[mode],
         "matches": len(hits),
+        "steady_seam": steady_seam,
         "stabilized": stabilize,
         "framing": framing,
         "cuts_seconds": [
