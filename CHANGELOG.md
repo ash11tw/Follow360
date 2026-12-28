@@ -1,12 +1,11 @@
 # Follow360 release notes
 
-## Unreleased
+## v0.4.0 — Local tracking and focused review
 
 - Keep routine tracking local. Summarize weak matches and gaps, optionally save a small check sheet during rendering, and support quiet CLI results and timed MCP status waits. Decode and verify exports locally.
 - Select a subject across the panorama boundary and set a minimum horizontal view. Review and render keyframes on stitched panoramas and sources without gyro data. Add CLI inspection and review commands, Mac JSON input, a practice generator and a [user guide](GUIDE.md).
 - Add optional Steady seam for X3 lens alignment. A local comparison across 26 short windows from six recordings found lower pooled median motion shear, with mixed results on individual turns. This is a motion proxy. Standard stays the default.
 - Preserve existing setup configuration, validate lens pairing, and avoid replacing existing exports and previews.
-
 - Reduce changes in apparent scale on moving X3 footage with a smooth center-to-edge lens profile. Use the same mapping on both lenses during selection, tracking and export. Keep gyro timing, seam matching, color correction and the selected framing mode. Already stitched panoramas and explicit custom lens settings keep their previous projection.
 
 ## v0.3.0 — Smoother turns and X3 stitching

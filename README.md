@@ -19,10 +19,13 @@ Follow360 runs the video pipeline locally without language-model calls. An assis
 
 ## Quick start on a Mac
 
+[Download the latest Mac ZIP](https://github.com/ash11tw/Follow360/releases/latest/download/Follow360-Mac.zip) and extract it to a new folder. Keep older installations and their local settings until you have checked the new version.
+
 Tested on Apple Silicon. Use macOS 14 or later and Python 3.12 with Tk for the visual picker. If using Homebrew, install both with `brew install python@3.12 python-tk@3.12`. Run these commands from the project directory.
 
 ```sh
 bash Setup.command
+.venv/bin/python -m follow360 --version
 .venv/bin/python test_follow360.py
 bash Follow360.command
 ```

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cv2
 
-from . import review, subject
+from . import __version__, review, subject
 from .export import export
 from .projection import Lens, preview
 from .source import Source
@@ -20,6 +20,7 @@ def command_line():
         prog="python -m follow360",
         description="Follow one subject in 360° footage locally. See GUIDE.md for examples.",
     )
+    parser.add_argument("--version", action="version", version=f"Follow360 {__version__}")
     commands = parser.add_subparsers(dest="action", required=True)
     server = commands.add_parser("mcp", help="Serve a local media folder over stdio")
     server.add_argument("folder", type=Path)
