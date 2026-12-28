@@ -79,6 +79,15 @@ def command_line():
             action="store_true",
             help="Move the left/right preview boundary to the center. Match both commands.",
         )
+    track.add_argument(
+        "--distant",
+        action="store_true",
+        help="Use original detail and local motion for small selections (slower)",
+    )
+    track.add_argument(
+        "--reacquire", type=float, default=0, metavar="SECONDS",
+        help="Search locally after loss (0–30 s, 0 disables). Enables Distant and keeps gaps.",
+    )
     track.add_argument("--end", type=float, help="Exclusive end in source seconds")
     track.add_argument(
         "--box",

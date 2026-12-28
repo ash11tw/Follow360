@@ -34,6 +34,8 @@ def select_box(source, stabilize):
     end_text = tk.StringVar(value="")
     shifted = tk.BooleanVar(value=False)
     checks = tk.BooleanVar(value=True)
+    distant = tk.BooleanVar(value=False)
+    search = tk.StringVar(value="0")
     minimum = tk.StringVar(value="0")
     state = {}
     result = []
@@ -99,7 +101,10 @@ def select_box(source, stabilize):
         try:
             if "box" not in state:
                 raise ValueError("Draw a box on the preview first.")
-            selection_pixels(state["box"])
+            seconds = float(search.get())
+            if not 0 <= seconds <= 30:
+                raise ValueError("Search after loss must be 0–30 seconds.")
+            selection_pixels(state["box"], distant=distant.get() or seconds > 0)
             min_fov = float(minimum.get())
             if not 0 <= min_fov <= 120:
                 raise ValueError("Minimum horizontal view must be 0–120 degrees.")
@@ -122,6 +127,8 @@ def select_box(source, stabilize):
                 "shift_seam": shifted.get(),
                 "min_fov": min_fov,
                 "check_sheet": checks.get(),
+                "distant": distant.get(),
+                "reacquire": seconds,
             }
         )
         root.destroy()
@@ -137,8 +144,18 @@ def select_box(source, stabilize):
     ttk.Checkbutton(options, text="Save check JPG", variable=checks).pack(
         side="left", padx=8
     )
+    ttk.Checkbutton(options, text="Distant (slower)", variable=distant).pack(
+        side="left", padx=4
+    )
     ttk.Label(options, text="Min view ° (0 = auto)").pack(side="left", padx=4)
     ttk.Entry(options, textvariable=minimum, width=4).pack(side="left", padx=4)
+    recovery = ttk.Frame(root)
+    recovery.pack(fill="x")
+    ttk.Label(recovery, text="Search after loss (s)").pack(side="left", padx=8)
+    ttk.Entry(recovery, textvariable=search, width=4).pack(side="left")
+    ttk.Label(
+        recovery, text="0 = off. Up to 30 s enables Distant. Review any gaps."
+    ).pack(side="left", padx=6)
     bar = tk.Frame(root, bg="#111b25")
     bar.pack(fill="x", padx=16, pady=(10, 0))
 

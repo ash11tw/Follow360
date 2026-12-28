@@ -20,6 +20,10 @@ class TrackCheck:
         self.worst = []
         self.samples = {}
         self.tiles = {}
+        self.gaps = []
+
+    def resumed(self, first_missing, first_match):
+        self.gaps.append((first_missing, first_match))
 
     def observe(self, n, score):
         # These are template similarities, never identity probabilities.
@@ -43,10 +47,18 @@ class TrackCheck:
         self.samples = {a: "Start", (a + b - 1) // 2: "Middle", b - 1: "End"}
         for score, n in self.worst:
             self.samples[min(n, b - 1)] = "Gap" if score < 0 else "Weak"
+        for _, resume in self.gaps[:3]:
+            if len(self.samples) >= 6:
+                break
+            self.samples[resume] = "Resumed"
         if lost:
             self.samples[b - 1] = "Last match"
         return {
-            "needs_review": bool(self.events or lost),
+            "needs_review": bool(self.events or lost or self.gaps),
+            "recovered_gaps_seconds": [
+                [round(left / self.fps, 4), round(right / self.fps, 4)]
+                for left, right in self.gaps
+            ],
             "review_events": self.events,
             "review_seconds": sorted(round(n / self.fps, 4) for _, n in self.worst),
         }
@@ -56,7 +68,7 @@ class TrackCheck:
         if n not in self.samples:
             return
         name = self.samples[n]
-        alert = name in ("Gap", "Weak", "Last match")
+        alert = name in ("Gap", "Weak", "Last match", "Resumed")
         color = (86, 199, 255) if alert else (203, 237, 243)
         h, w = image.shape[:2]
         width, height = (180, 320) if h > w else (320, 180)

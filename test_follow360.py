@@ -221,6 +221,209 @@ class Tests(unittest.TestCase):
                     publish_video(src, dest)
             self.assertEqual(dest.read_bytes(), b"original")
 
+    def test_distant_selection_crosses_seam_and_bridges_short_gap(self):
+        from follow360.checks import TrackCheck
+        from follow360.subject import selection_pixels, track
+
+        box = [1590 / 1600, 395 / 800, 6 / 1600, 10 / 800]
+        with self.assertRaises(ValueError):
+            selection_pixels(box)
+        with self.assertRaises(ValueError):
+            selection_pixels([0, 0, 3 / 1600, 0.1], distant=True)
+
+        pattern = np.random.default_rng(8).integers(
+            10, 240, (20, 12, 3), dtype=np.uint8
+        )
+        image = np.full((1600, 3200, 3), 30, np.uint8)
+
+        def images(start, stop, small):
+            self.assertFalse(small)
+            for n in range(start, stop):
+                image[790:810] = 30
+                if n < 6 or 11 <= n < 19:
+                    image[790:810, (3180 + 2 * n + np.arange(12)) % 3200] = pattern
+                yield n, [image]
+
+        src = SimpleNamespace(fps=20, frames=32, images=images)
+        check = TrackCheck(src.fps)
+        ranges, lost = track(
+            src,
+            box,
+            0,
+            None,
+            "portrait",
+            np.repeat(np.eye(3)[None], 32, axis=0),
+            lambda *_: None,
+            distant=True,
+            check=check,
+            min_fov=45,
+        )
+        a, b, poses = ranges[0]
+        self.assertTrue(lost)
+        self.assertEqual((a, b), (0, 19))
+        self.assertGreater(poses[0, 6], 0)
+        self.assertLess(poses[-1, 6], 0)
+        self.assertTrue(np.all(poses[:, 9] >= 45))
+        self.assertTrue(check.plan(a, b, lost)["needs_review"])
+
+    def test_distant_ambiguous_or_wrong_color_does_not_move_anchor(self):
+        from follow360.subject import Subject
+
+        rng = np.random.default_rng(12)
+        target = rng.integers(30, 130, (24, 24, 3), dtype=np.uint8)
+        with patch("follow360.subject.patch", return_value=target):
+            tracker = Subject(None, None, [0.5, 0.5, 8 / 1600, 8 / 800], distant=True)
+        start = tracker.center.copy()
+        # Two identical, equally plausible objects flank the expected center.
+        crop = np.full((96, 96, 3), 25, np.uint8)
+        crop[36:60, 24:48] = crop[36:60, 48:72] = target
+        with patch("follow360.subject.patch", return_value=crop):
+            self.assertFalse(tracker.update(None, None))
+        crop[:] = 25
+        # Normalized correlation alone cannot distinguish this channel shift.
+        crop[36:60, 36:60] = target + np.array([110, 0, 110], np.uint8)
+        with patch("follow360.subject.patch", return_value=crop):
+            self.assertFalse(tracker.update(None, None))
+        self.assertEqual(tracker.misses, 2)
+        np.testing.assert_array_equal(tracker.center, start)
+        np.testing.assert_array_equal(tracker.recent, target)
+
+    def test_standard_review_score_uses_winning_scale(self):
+        from follow360.subject import Subject
+
+        frame = np.zeros((800, 1600, 3), np.uint8)
+        frame[380:420, 780:820] = np.random.default_rng(1).integers(
+            0, 255, (40, 40, 3), dtype=np.uint8
+        )
+        tracker = Subject(
+            [frame], np.eye(3), [780 / 1600, 380 / 800, 40 / 1600, 40 / 800]
+        )
+        self.assertTrue(tracker.update([frame], np.eye(3)))
+        self.assertGreater(tracker.similarity, 0.99)
+
+    def test_motion_lock_needs_agreement_and_expires(self):
+        from follow360.subject import Subject
+
+        rng = np.random.default_rng(18)
+        original = rng.integers(55, 185, (42, 42, 3), dtype=np.uint8)
+        changed = rng.integers(55, 185, (42, 42, 3), dtype=np.uint8)
+        with patch("follow360.subject.patch", return_value=original):
+            tracker = Subject(
+                None, None, [0.5, 0.5, 14 / 1600, 14 / 800], distant=True, fps=3
+            )
+        # Simulate a gradual pose change learned before this test interval.
+        tracker.recent = changed
+        before = np.full((114, 114, 3), 40, np.uint8)
+        before[36:78, 36:78] = changed
+        after = np.roll(before, 3, axis=1)
+        center = np.array([19.0, 19.0])
+        # The new appearance by itself must not override the original box.
+        self.assertIsNone(tracker._detail_match(after, center, None))
+        tracker.previous = (cv2.cvtColor(before, cv2.COLOR_BGR2GRAY), center)
+        motion = tracker._motion(cv2.cvtColor(after, cv2.COLOR_BGR2GRAY), center)
+        np.testing.assert_allclose(motion, [20, 19], atol=0.1)
+        start = tracker.center.copy()
+        with patch("follow360.subject.patch", return_value=after):
+            for _ in range(3):
+                self.assertTrue(tracker.update(None, None))
+                self.assertLess(tracker.similarity, 0.65)
+            self.assertFalse(tracker.update(None, None))
+        self.assertGreater(tracker.center[0], start[0])
+        self.assertEqual(tracker.misses, 1)
+
+    def test_reacquire_after_occlusion_and_require_consistency(self):
+        from follow360.checks import TrackCheck
+        from follow360.subject import track
+
+        # A moving marker disappears behind an obstruction. Its short-lived
+        # duplicate and a differently colored pattern appear during the gap.
+        target = np.random.default_rng(4).integers(30, 120, (8, 8, 3), dtype=np.uint8)
+        target = cv2.resize(target, (20, 20), interpolation=cv2.INTER_NEAREST)
+        box = [1560 / 1600, 390 / 800, 20 / 1600, 20 / 800]
+        image = np.zeros((800, 1600, 3), np.uint8)
+
+        def run(search, returns=True):
+            def images(start, stop, small):
+                for n in range(start, stop):
+                    image[390:410] = 0
+                    if n < 7 or (returns and n >= 29):
+                        image[390:410, (1560 + 2 * n + np.arange(20)) % 1600] = target
+                    if n in (15, 16):
+                        image[390:410, 1530:1550] = target
+                    if n >= 12:
+                        image[390:410, 1470:1490] = target + np.array(
+                            [110, 0, 110], np.uint8
+                        )
+                    yield n, [image]
+
+            src = SimpleNamespace(fps=20, frames=45, images=images)
+            check = TrackCheck(src.fps)
+            ranges, lost = track(
+                src,
+                box,
+                0,
+                None,
+                "portrait",
+                np.repeat(np.eye(3)[None], src.frames, axis=0),
+                lambda *_: None,
+                distant=True,
+                reacquire=search,
+                check=check,
+            )
+            a, b, poses = ranges[0]
+            return b, lost, poses, check.plan(a, b, lost)
+
+        for seconds in (-1, float("nan"), 31):
+            with self.assertRaises(ValueError):
+                run(seconds)
+        for seconds, returns in [(0, True), (0.8, True), (2, False)]:
+            b, lost, _, report = run(seconds, returns)
+            self.assertEqual(b, 7)
+            self.assertTrue(lost)
+            self.assertEqual(report["recovered_gaps_seconds"], [])
+        b, lost, poses, report = run(2)
+        self.assertEqual(b, 45)
+        self.assertFalse(lost)
+        self.assertEqual(len(poses), 45)
+        self.assertLess(poses[-1, 6], 0)
+        self.assertTrue(report["needs_review"])
+        self.assertEqual(len(report["recovered_gaps_seconds"]), 1)
+        start, resume = report["recovered_gaps_seconds"][0]
+        self.assertEqual(start, 7 / 20)
+        self.assertTrue(29 / 20 <= resume <= 34 / 20)
+
+    def test_recovery_rejects_similar_riders_and_faint_background(self):
+        from follow360.recovery import accent_matches, locate
+
+        rider = np.full((40, 20, 3), 202, dtype=np.uint8)
+        cv2.circle(rider, (10, 6), 5, (195, 50, 42), -1)
+        cv2.rectangle(rider, (4, 12), (15, 23), (47, 47, 47), -1)
+        for x in [6, 13]:
+            cv2.line(rider, (x, 24), (x, 35), (80, 80, 80), 4)
+        # Same spatial pattern but an almost gray background tint.
+        faded = rider.copy()
+        cv2.circle(faded, (10, 6), 5, (195, 137, 132), -1)
+        self.assertFalse(accent_matches(rider, faded))
+        self.assertFalse(accent_matches(rider, np.flipud(rider)))
+        self.assertTrue(accent_matches(rider, cv2.resize(rider, (50, 100))))
+        area = np.full((90, 210, 3), 202, dtype=np.uint8)
+        area[20:60, 20:40] = rider
+        # A second rider with nearly identical gear makes the choice ambiguous.
+        area[20:60, 140:160] = rider
+        area[35:39, 146:152] = 82
+        size = np.array([20, 40])
+        self.assertIsNone(locate(area, rider, rider, size, 1.0, 1))
+        area[:, 100:] = 202
+        center, scale = locate(area, rider, rider, size, 1.0, 1)
+        np.testing.assert_allclose(center, [30, 40], atol=1)
+        self.assertEqual(scale, 1)
+        # The same selection reappears more than twice as large.
+        enlarged = np.full((140, 200, 3), 202, np.uint8)
+        enlarged[10:126, 80:138] = cv2.resize(rider, (58, 116))
+        center, scale = locate(enlarged, rider, rider, size, 1.0, 1)
+        np.testing.assert_allclose(center, [109, 68], atol=1)
+        self.assertGreater(scale, 2)
+
     def test_subject_box(self):
         from follow360.subject import selection_pixels
 

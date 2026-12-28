@@ -1,5 +1,11 @@
 # Follow360 release notes
 
+## Unreleased
+
+- Add optional Distant mode to box tracking in the Mac picker, CLI and MCP. Use original-resolution search patches, local motion checks and competing matches for small subjects. Keep the existing default and the separate face search.
+- Add an optional search after occlusion. Confirm several matches before resuming and report the intervals with estimated camera aim.
+- Report the winning scale's match quality in standard tracking so review hints describe the selected candidate.
+
 ## v0.4.0 — Local tracking and focused review
 
 - Keep routine tracking local. Summarize weak matches and gaps, optionally save a small check sheet during rendering, and support quiet CLI results and timed MCP status waits. Decode and verify exports locally.

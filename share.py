@@ -35,6 +35,7 @@ MODULES = (
     "mac",
     "picker",
     "projection",
+    "recovery",
     "review",
     "server",
     "source",

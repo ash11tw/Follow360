@@ -59,7 +59,7 @@ The marker vanishes briefly at 1 second and disappears at 2.25 seconds. Look for
 2. Choose **Stabilize with X3 gyro** if offered and supported. Choose **Portrait 9:16** for a vertical phone edit or **Landscape 16:9** for a wide scene. Start with **Balanced** to ease fast turns and tight zooms.
 3. For X3 lens alignment, start with **Standard**. [Compare the experimental setting](#check-a-ripple-or-a-moving-seam) if the join moves. Move the slider to the first clear frame you want to include. The tracker runs forward. If the target is split between the far left and right, turn on **Move seam to center**. This repositions the preview boundary without changing the lens stitch. Moving the slider or changing this option clears the selection.
 4. Drag around one distinctive area of the subject. Include a persistent shape or texture, such as a helmet with the upper jacket, a bicycle frame or a marked panel on a vehicle. Avoid a tiny plain patch, large areas of ground, moving limbs and other people. Redraw if necessary.
-5. Leave **Min view °** at 0 for automatic zoom. For more surroundings, try 55–75° in portrait or 85–100° in landscape. A larger minimum horizontal field of view makes the subject smaller. Check a short section with a close pass. A wider view cannot recover hidden feet, wheels or a board outside the source.
+5. For a small subject, try [Distant (slower)](#follow-a-distant-subject). Leave **Min view °** at 0 for automatic zoom. For more surroundings, try 55–75° in portrait or 85–100° in landscape. A larger minimum horizontal field of view makes the subject smaller. Check a short section with a close pass. A wider view cannot recover hidden feet, wheels or a board outside the source.
 6. Leave **Save check JPG** enabled for a small review sheet. Set **End** to an absolute source time in seconds, or leave it blank. A start of 12 and end of 28 requests 16 seconds. Choose **Use selection** and a new MP4 name.
 7. Keep Terminal open until the file is saved. Check the sheet and play the MP4 through turns, crossings and any reported gaps. A target temporarily behind another rider may need a second selection.
 
@@ -92,10 +92,38 @@ Measure on **choose.jpg**. The top-left corner is the origin. For a 1600 × 800 
   --mode portrait --framing balanced --min-fov 60 --check-sheet --quiet
 ```
 
-- The box must fit inside the preview. Choose at least 10 × 10 pixels at 1600 × 800 and at most 45% of its width and 80% of its height.
+- The box must fit inside the preview. Choose at least 10 × 10 pixels at 1600 × 800 (4 × 4 with `--distant`) and at most 45% of its width and 80% of its height.
 - If the subject straddles the edges, add `--shift-seam` to both commands and measure again. Keep the video, start time, lens order and gyro choice identical. For renamed lens files, supply the front lens first and `--second "other.insv"` on both commands.
 - `--end` is exclusive. Times snap to nearby frames. Use at least two frames. `--min-fov` ranges from 0 to 120 horizontal degrees. `--framing original` skips automatic turn easing and zoom adjustment. It still honors an explicit minimum view.
 - `--quiet` returns a compact JSON result. Terminal progress is suppressed when redirected. Run `"$P" -m follow360 track --help` for the complete syntax.
+
+## Follow a distant subject
+
+Start with a short test that includes a turn or crossing. Pick a clear frame, then draw a tight box around a distinctive patch with visible texture and edges. Include enough of the subject to distinguish it from the background. A solid dot of color is easy to confuse with another object.
+
+- **Mac** — Select **Distant (slower)** alongside **Save check JPG** in the box picker.
+- **CLI** — Add `--distant` to `track`. Reuse the same selection preview and box coordinates.
+- **MCP** — Set `distant=true` and `check_sheet=true` in `start_subject_export`.
+
+The following example assumes an X3 pair and a box measured on the stabilized preview at 12 seconds. Substitute your own fractions.
+
+```sh
+"$P" -m follow360 track "$V" "$M/distant.mp4" \
+  --start 12 --end 18 --stabilize --box 0.48 0.52 0.009 0.03 \
+  --distant --check-sheet --quiet
+```
+
+Distant mode decodes the full source and projects a local search area at up to three times the preview sampling density on each axis. It checks motion by tracking features forward and back between adjacent frames, compares size and appearance, and skips competing matches with similar scores. During a turn, motion and a strong recent appearance match can sustain tracking for up to one second of very weak similarity to the first selection. The tracker flags those frames for review. This costs extra processing time. It does not require a model, alter the requested field of view or add detail missing from the recording.
+
+Check the sheet and play the crossing. If two similar subjects overlap, tracking can still switch or end early. After a long obstruction, try the optional search below, start another selection or use reviewed keyframes. The separate `export --distant` option applies to reference faces.
+
+### When a tree or another person blocks the view
+
+Set **Search after loss (s)** in the Mac picker, add `--reacquire 5` to `track`, or pass `reacquire=5` to MCP `start_subject_export`. This enables Distant mode. Zero disables the extra search by default. Try 2–5 seconds for a brief obstruction. Allow enough time for the subject to return and for several consecutive matches. The limit is 30 seconds from the last match.
+
+The tracker keeps the last appearance and periodically searches a widening area around the last position. It checks the original and recent appearance at different sizes, rejects ambiguous candidates and waits for several consecutive matches before resuming. When the selection has a distinctive color, the tracker also checks its strength and position within the box. Large changes of location, lighting or pose can defeat this search. A lookalike can still fool it. Longer windows cost more processing time and increase the chance of a false match.
+
+On recovery, the video and sound continue through the gap. The camera aim between sightings is interpolated. Review the start and end of every reported gap before trusting the result. If the search fails, the export ends at the last match. Select the subject again on a clear frame or use [reviewed keyframes](#direct-a-difficult-shot) for longer gaps.
 
 ## Read the result
 
@@ -103,14 +131,15 @@ Measure on **choose.jpg**. The top-left corner is the origin. For a 1600 × 800 
 | --- | --- |
 | `output`, `size`, `audio` | Open the MP4. Expect H.264 at the source frame rate, 1080 × 1920 or 1920 × 1080. Source sound becomes stereo 48 kHz AAC. Silent footage stays silent. |
 | `stopped_early`, `tracked_until` | If true, the selection was lost before the requested end. The time is the exclusive end in **source seconds**, even when the clip started later. |
+| `recovered_gaps_seconds` | Source times from the first missing frame to the first frame of a confirmed return. Camera aim in between is estimated. |
 | `needs_review`, `review_events` | A weak appearance match, gap or early stop warrants inspection. Weak observations within one second of each other are grouped. |
 | `review_seconds` | Up to three representative source times from the weakest groups. Additional events can exist. These are suggestions for inspection, never proof of identity. |
-| `check_sheet` | Optional local JPEG with up to six views from the render. Start, Middle and End sample coverage. Weak indicates lower similarity. Gap marks a missed match. Last match shows the final exported frame before a loss. |
+| `check_sheet` | Optional local JPEG with up to six views from the render. Start, Middle and End sample coverage. Weak indicates lower similarity. Gap marks a missed match. Resumed marks a return after a search. Last match shows the final exported frame before a loss. |
 | `check_warning` | The video was written but the sheet could not be saved. Check folder access and space. |
 
 Run `"$P" -m follow360 verify "$M/follow.mp4"` to decode a completed MP4 from start to finish. The command reports frames, seconds, dimensions, frame rate, audio presence and file size in bytes. It checks timestamps and audio length. Visual identity, audible quality and lip sync still require human judgment.
 
-The tracker compares an initial patch and an evolving patch locally. It can interpolate across short misses. Sustained misses, roughly a fifth of a second, stop the track. It can still follow a lookalike or drift without raising a warning. Check the result before sharing. If you need to resume, choose a clear frame after the loss and export to a second filename. For a continuous edit across known positions, use reviewed keyframes.
+The tracker compares an initial patch and an evolving patch locally. It can interpolate across short misses. With extra search disabled, tracking stops after roughly 0.2 seconds of consecutive misses in standard mode or 0.4 seconds in Distant mode. It can still follow a lookalike or drift without raising a warning. Check the result before sharing. If you need to resume, choose a clear frame after the loss and export to a second filename. For a continuous edit across known positions, use reviewed keyframes.
 
 ## Use an AI assistant sparingly
 

@@ -58,7 +58,7 @@ The default field of view for each lens is 191°. To reproduce the previous face
 
 1. Open **Follow360.command** and choose **Select a person or object**. Choose stabilization when available, the output shape and framing.
 2. Move the slider to a frame where the subject is clearly visible. Drag a snug box around a distinctive, textured part of it. Redraw to correct the selection. Moving the slider resets the box.
-3. Optionally set **End** in seconds from the start of the recording. Click **Use selection** and pick a new MP4 name. Keep Terminal open while the program tracks and renders.
+3. For a small subject, try [Distant (slower)](GUIDE.md#follow-a-distant-subject). This uses original image detail and checks motion locally. Set **Search after loss (s)** to try finding the subject after an obstruction. Review any estimated gaps. Optionally set **End** in seconds from the start of the recording. Click **Use selection** and pick a new MP4 name. Keep Terminal open while the program tracks and renders.
 4. Check the result and optional check JPG. The sheet shows up to six frames, including weak matches and gaps. See [how to read the result](GUIDE.md#read-the-result). Tracking proceeds forward from your chosen frame, including across the panorama seam. If tracking stops early, pick another clear frame to start a new clip.
 
 Follow360 compares the original patch with nearby candidates and updates its appearance and size over time. This is visual matching. Similar objects, rapid motion, occlusion, rotation and changes in lighting can lead to drift or early termination. The program can bridge brief misses. It stops after sustained weak matches and reports the last tracked time. It cannot reliably recognize the same object after it leaves the scene.

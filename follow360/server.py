@@ -296,12 +296,19 @@ def serve(folder, output_folder=None):
         check_sheet: bool = False,
         second: str | None = None,
         steady_seam: bool = False,
+        distant: bool = False,
+        reacquire: float = 0,
     ) -> dict:
         """Track forward from [left, top, width, height] fractions of subject_preview. No reference photo. End is exclusive. Check stopped_early in export_status.
         Use check_sheet for one local JPEG. Check needs_review and review_seconds before opening it.
         min_fov sets a minimum horizontal field of view in degrees.
+        distant uses the original detail and local motion for small boxes (slower).
+        reacquire sets search time after loss (0–30 seconds, 0 disables). Enables distant.
+        Check recovered_gaps_seconds for estimated framing between confirmed matches.
         """
-        subject.selection_pixels(box)
+        if not 0 <= reacquire <= 30:
+            raise ValueError("Search after loss must be between 0 and 30 seconds")
+        subject.selection_pixels(box, distant=distant or reacquire > 0)
         src = Source(*inputs(video, second), steady_seam=steady_seam)
         target = result_path(output)
         return launch(
@@ -318,6 +325,8 @@ def serve(folder, output_folder=None):
                 shift_seam=shift_seam,
                 min_fov=min_fov,
                 check_sheet=check_sheet,
+                distant=distant,
+                reacquire=reacquire,
             )
         )
 

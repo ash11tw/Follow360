@@ -154,6 +154,11 @@ def main():
                 "\nCheck these source seconds for missed matches:",
                 result["review_seconds"],
             )
+        if result.get("recovered_gaps_seconds"):
+            print(
+                "Estimated camera path during gaps (source seconds):",
+                result["recovered_gaps_seconds"],
+            )
         if "check_sheet" in result:
             print("\nReview sheet:", result["check_sheet"])
         if "check_warning" in result:
