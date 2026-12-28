@@ -1,6 +1,6 @@
 # Follow360 release notes
 
-## Unreleased
+## v0.5.0 — Distant tracking and recovery after obstructions
 
 - Add optional Distant mode to box tracking in the Mac picker, CLI and MCP. Use original-resolution search patches, local motion checks and competing matches for small subjects. Keep the existing default and the separate face search.
 - Add an optional search after occlusion. Confirm several matches before resuming and report the intervals with estimated camera aim.
